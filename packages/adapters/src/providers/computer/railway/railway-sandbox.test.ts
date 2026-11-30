@@ -66,6 +66,7 @@ const sandbox = {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -616,13 +617,52 @@ describe("Railway sandbox lifecycle", () => {
     expect((error as SandboxRateLimitError).retryAfterMs).toBe(30_000);
   });
 
-  it("keeps the computer and creates nothing when its lookup is rate limited", async () => {
-    const api = backboard({});
-    api.failures.set("RailwaySandbox", { message: "Too many requests" });
-    api.failureStatus.set("RailwaySandbox", 429);
+  it("keeps the existing computer when a lookup asks to wait past the request deadline", async () => {
+    backboard({});
+    vi.mocked(fetch).mockImplementation(
+      async () => new Response(null, { status: 429, headers: { "retry-after": "30" } }),
+    );
     await expect(provider.provision(reconnect, ctx)).rejects.toBeInstanceOf(SandboxRateLimitError);
-    expect(api.operations).toEqual(["RailwaySandbox"]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(Sandbox.create).not.toHaveBeenCalled();
     await expect(provider.isRunning(computer, ctx)).rejects.toBeInstanceOf(SandboxRateLimitError);
+  });
+
+  it("waits for Retry-After and reuses the running computer once a lookup succeeds", async () => {
+    vi.useFakeTimers();
+    const api = backboard({});
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "retry-after": "2" } }),
+    );
+    const result = provider.provision(reconnect, ctx);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(result).resolves.toMatchObject({ providerRef: "sandbox", fresh: false });
+    expect(api.operations).toEqual(["RailwaySandbox"]);
+    expect(Sandbox.create).not.toHaveBeenCalled();
+  });
+
+  it("retries the SDK's shell-token request before it opens a file session", async () => {
+    vi.useFakeTimers();
+    backboard({});
+    await provider.provision(reconnect, ctx);
+    const connected = await vi.mocked(Sandbox.connect).mock.results[0]?.value;
+    if (!(connected instanceof Sandbox)) throw new Error("Railway SDK did not connect a sandbox");
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after": "1" } }))
+      // Refuse the second request too, so the SDK never opens a real WebSocket.
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+
+    const rejected = expect(connected.files.write("/tmp/test", Uint8Array.of(1))).rejects.toThrow();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await vi.advanceTimersByTimeAsync(1_100);
+    await rejected;
+    const tokenRequests = vi.mocked(fetch).mock.calls.slice(1);
+    expect(tokenRequests).toHaveLength(2);
+    for (const [, init] of tokenRequests)
+      expect(JSON.parse(String(init?.body)).query).toMatch(/^mutation RailwayGenerateShellToken\(/);
   });
 });
 
@@ -1330,7 +1370,7 @@ describe("Railway computers", () => {
     try {
       await provider.importWorkspace(computer, files(), ctx);
       expect(sandbox.files.write).toHaveBeenCalledTimes(130);
-      expect(peak).toBe(4);
+      expect(peak).toBe(1);
       expect(sandbox.exec).toHaveBeenCalledTimes(4);
       expect(sandbox.files.write.mock.calls.every((call) => call[2] === undefined)).toBe(true);
       sandbox.files.write.mockClear();
@@ -1449,7 +1489,7 @@ describe("Railway computers", () => {
     ).toThrow();
   });
 
-  it("bounds concurrent restore memory while copying every file", async () => {
+  it("restores every large file with only one write in flight", async () => {
     const stopBrowsers = vi.spyOn(LinuxDesktop.prototype, "stopBrowsers").mockResolvedValue();
     const content = new Uint8Array(3 * 1024 * 1024);
     let activeBytes = 0;
@@ -1466,8 +1506,7 @@ describe("Railway computers", () => {
       }
       await provider.importWorkspace(computer, files(), ctx);
       expect(sandbox.files.write).toHaveBeenCalledTimes(20);
-      expect(peakBytes).toBeGreaterThan(content.byteLength);
-      expect(peakBytes).toBeLessThanOrEqual(8 * 1024 * 1024);
+      expect(peakBytes).toBe(content.byteLength);
     } finally {
       stopBrowsers.mockRestore();
     }

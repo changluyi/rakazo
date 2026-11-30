@@ -16,7 +16,7 @@ import {
   SandboxRateLimitError,
   WorkspaceTooLargeError,
 } from "@rakazo/adapter-kit";
-import { anySignal, cancelResponseBody, parseRetryAfter } from "@rakazo/core";
+import { anySignal, cancelResponseBody, parseRetryAfter, retry, retryDelayMs } from "@rakazo/core";
 import { COMPUTER_CACHE_ENV } from "@rakazo/core/node/desktop-runtime";
 import { boundedSandboxCommandTimeoutMs } from "@rakazo/core/node/sandbox-command";
 import type * as Railway from "railway";
@@ -59,6 +59,11 @@ const DISPLAY_START = 1;
 const WORKSPACE = "/home/rakazo";
 const SCREEN_PORT = 6080;
 const RAILWAY_API = "https://backboard.railway.com/graphql/v2";
+const RAILWAY_REQUEST_TIMEOUT_MS = 30_000;
+const RAILWAY_RATE_LIMIT_BACKOFF_MS = 1_000;
+const RATE_LIMIT_RETRYABLE_BODY = z.object({
+  query: z.string().regex(/^\s*(?:query RailwaySandbox|mutation RailwayGenerateShellToken)\s*\(/),
+});
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const GONE_STATUSES = new Set<SandboxStatus>(["DESTROYED", "DESTROYING", "FAILED"]);
 // The SDK waits five minutes for RUNNING; a record still creating well past that is stuck.
@@ -437,18 +442,17 @@ export class RailwaySandboxProvider extends LinuxDesktopSandbox implements Sandb
       [0o600, []],
       [0o700, []],
     ]);
+    // Sequential writes reuse the SDK's file session and avoid a burst of shell-token requests.
+    // Passing mode would open an exec connection per file, so apply permissions in groups below.
     await writePortableFilesInBatches(
       files,
-      4,
+      1,
       async (batch) => {
-        // Passing mode makes the SDK open an exec connection for every file.
-        await Promise.all(
-          batch.map((file) => {
-            const target = workspacePath(WORKSPACE, file.path);
-            permissions.get(file.executable ? 0o700 : 0o600)?.push(target);
-            return sandbox.files.write(target, file.content);
-          }),
-        );
+        for (const file of batch) {
+          const target = workspacePath(WORKSPACE, file.path);
+          await sandbox.files.write(target, file.content);
+          permissions.get(file.executable ? 0o700 : 0o600)?.push(target);
+        }
       },
       context.signal,
     );
@@ -672,17 +676,29 @@ async function railwayFetch(
   onCreated?: (id: string) => void,
 ): Promise<Response> {
   if (String(input) !== RAILWAY_API) throw new Error("Invalid Railway API endpoint");
-  const deadline = AbortSignal.timeout(30_000);
+  const retryBy = Date.now() + RAILWAY_REQUEST_TIMEOUT_MS;
+  const deadline = AbortSignal.timeout(RAILWAY_REQUEST_TIMEOUT_MS);
   const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
-  const response = await fetch(input, { ...init, signal, redirect: "error" });
-  // Railway's own rate limit is a computer limit, not a server failure. It is checked before the
-  // body, so a plain-text 429 is classified too, and it is thrown so the SDK never sees a reply.
-  if (response.status === 429) {
-    cancelResponseBody(response);
-    throw new SandboxRateLimitError({
-      retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
-    });
-  }
+  const response = await retry(
+    async () => {
+      const attempt = await fetch(input, { ...init, signal, redirect: "error" });
+      if (attempt.status !== 429) return attempt;
+      cancelResponseBody(attempt);
+      throw new SandboxRateLimitError({
+        retryAfterMs: parseRetryAfter(attempt.headers.get("retry-after")),
+      });
+    },
+    {
+      attempts: 3,
+      delayMs: (attempt, error) =>
+        retryDelayMs(error, RAILWAY_RATE_LIMIT_BACKOFF_MS * 2 ** attempt),
+      retryable: (error) =>
+        error instanceof SandboxRateLimitError &&
+        canRetryRailwayRateLimit(init?.body) &&
+        Date.now() + Math.max(error.retryAfterMs ?? 0, 2 * RAILWAY_RATE_LIMIT_BACKOFF_MS) < retryBy,
+      signal,
+    },
+  );
   const bytes = await readBodyCapped(response, MAX_RESPONSE_BYTES, signal);
   let body: { data?: { sandboxCreate?: { id?: unknown } }; errors?: unknown[] };
   try {
@@ -716,6 +732,17 @@ async function railwayFetch(
       headers: { "content-type": "application/json" },
     },
   );
+}
+
+function canRetryRailwayRateLimit(body: RequestInit["body"]): boolean {
+  if (typeof body !== "string") return false;
+  // The token request runs before the SDK opens the file session. Repeating it cannot replay the
+  // file write or a command. Sandbox mutations and unknown operations get one attempt.
+  try {
+    return RATE_LIMIT_RETRYABLE_BODY.safeParse(JSON.parse(body)).success;
+  } catch {
+    return false;
+  }
 }
 
 const RailwayErrorItem = z
