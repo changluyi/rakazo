@@ -363,8 +363,28 @@ const KOKORO_FALLBACK_VOICES = [
   "bm_fable",
 ].map((id) => voiceInfo(id));
 
-/** Other speech models, including hosted gateways, take the standard OpenAI voice names. */
-function fallbackVoices(ttsModel: string): VoiceInfo[] {
+const SILICONFLOW_COSYVOICE_MODEL = "FunAudioLLM/CosyVoice2-0.5B";
+const SILICONFLOW_COSYVOICE_VOICES = [
+  "Alex",
+  "Benjamin",
+  "Charles",
+  "David",
+  "Anna",
+  "Bella",
+  "Claire",
+  "Diana",
+].map((label) => ({
+  id: `${SILICONFLOW_COSYVOICE_MODEL}:${label.toLowerCase()}`,
+  label,
+}));
+
+function fallbackVoices({ baseUrl, ttsModel }: OpenAiCompatibleVoiceSecret): VoiceInfo[] {
+  if (
+    ttsModel === SILICONFLOW_COSYVOICE_MODEL &&
+    new URL(baseUrl).origin === "https://api.siliconflow.cn"
+  ) {
+    return SILICONFLOW_COSYVOICE_VOICES;
+  }
   return /kokoro/i.test(ttsModel) ? KOKORO_FALLBACK_VOICES : OPENAI_VOICES;
 }
 
@@ -490,15 +510,15 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
       );
       if (!res.ok) {
         await res.body?.cancel().catch(() => undefined);
-        return fallbackVoices(secret.ttsModel);
+        return fallbackVoices(secret);
       }
       const voices = parseCompatibleVoiceList(await readVoiceJson(res));
-      return voices.length ? voices : fallbackVoices(secret.ttsModel);
+      return voices.length ? voices : fallbackVoices(secret);
     } catch (error) {
       // A server that cannot list voices still speaks; a blocked address is a real error.
       if (context.signal.aborted || !(error instanceof Error) || !isNetworkError(error))
         throw error;
-      return fallbackVoices(secret.ttsModel);
+      return fallbackVoices(secret);
     }
   }
 

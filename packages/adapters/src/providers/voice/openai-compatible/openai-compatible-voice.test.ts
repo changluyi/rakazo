@@ -474,6 +474,38 @@ describe("OpenAiCompatibleVoiceProvider", () => {
     expect(voices.some((voice) => voice.id === "af_heart")).toBe(false);
   });
 
+  it("offers SiliconFlow's full CosyVoice2 preset IDs when voice discovery is unavailable", async () => {
+    const model = "FunAudioLLM/CosyVoice2-0.5B";
+    const secret = serializeAsOwner({
+      baseUrl: "https://api.siliconflow.cn/v1",
+      apiKey: "test-key",
+      ttsModel: model,
+    });
+    const missing = vi.fn().mockResolvedValue(new Response("Not Found", { status: 404 }));
+
+    await expect(provider(missing).listVoices(secret, ctx)).resolves.toEqual([
+      { id: `${model}:alex`, label: "Alex" },
+      { id: `${model}:benjamin`, label: "Benjamin" },
+      { id: `${model}:charles`, label: "Charles" },
+      { id: `${model}:david`, label: "David" },
+      { id: `${model}:anna`, label: "Anna" },
+      { id: `${model}:bella`, label: "Bella" },
+      { id: `${model}:claire`, label: "Claire" },
+      { id: `${model}:diana`, label: "Diana" },
+    ]);
+  });
+
+  it("keeps the generic fallback for CosyVoice2 on other servers", async () => {
+    const secret = serializeAsOwner({
+      baseUrl: "https://speech.example.test/v1",
+      ttsModel: "FunAudioLLM/CosyVoice2-0.5B",
+    });
+    const missing = vi.fn().mockResolvedValue(new Response("Not Found", { status: 404 }));
+
+    const voices = await provider(missing).listVoices(secret, ctx);
+    expect(voices[0]?.id).toBe("alloy");
+  });
+
   it("speaks MP3 with the saved model and the voice's Kokoro language", async () => {
     const fetchMock = vi
       .fn()
