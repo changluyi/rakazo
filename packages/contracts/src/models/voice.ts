@@ -9,6 +9,8 @@ export const VoiceCatalogEntrySchema = z.object({
   name: z.string(),
   description: z.string(),
   transcribe: z.boolean(),
+  /** The connection can also configure a realtime transcription endpoint. */
+  streamingTranscription: z.boolean().optional(),
   /** The connection accepts vocabulary hints for transcription. */
   transcriptionVocabulary: z.boolean().optional(),
   keyless: z.boolean().optional(),
@@ -67,6 +69,8 @@ export const VoiceCredentialSchema = z.object({
   endpoint: z.string().default(""),
   /** A separate self-hosted transcription server; empty when `endpoint` transcribes. */
   sttEndpoint: z.string().default(""),
+  /** A separate realtime transcription endpoint, with its own key kept server-side. */
+  streamingEndpoint: z.string().optional(),
   ttsModel: z.string().default(""),
   sttModel: z.string().default(""),
   transcriptionVocabulary: z.string().optional(),
@@ -77,6 +81,7 @@ export const VoiceStatusSchema = z.object({
   configured: z.boolean(),
   ready: z.boolean(),
   transcribe: z.boolean(),
+  streamingTranscription: z.boolean().optional(),
   provider: z.string().nullable(),
   voiceId: z.string(),
 });

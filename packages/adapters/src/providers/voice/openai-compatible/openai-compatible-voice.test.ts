@@ -55,6 +55,26 @@ afterEach(() => {
 });
 
 describe("serializeOpenAiCompatibleVoiceSecret", () => {
+  it("keeps the realtime key for its saved endpoint and removes it when the endpoint is cleared", () => {
+    const base = { baseUrl: "https://speech.example", sttBaseUrl: "https://recognition.example" };
+    const endpoint = "wss://asr.example/live";
+    const streamingApiKey = "fixture-key";
+    const saved = serializeAsOwner({ ...base, streamingEndpoint: endpoint, streamingApiKey });
+    expect(parseOpenAiCompatibleVoiceSecret(serializeAsOwner(base, saved))).toMatchObject({
+      streamingEndpoint: endpoint,
+      streamingApiKey,
+      sttBaseUrl: "https://recognition.example/v1",
+    });
+    expect(() =>
+      serializeAsOwner({ ...base, streamingEndpoint: "wss://other.example/live" }, saved),
+    ).toThrow("Enter an API key");
+    const cleared = parseOpenAiCompatibleVoiceSecret(
+      serializeAsOwner({ ...base, streamingEndpoint: "" }, saved),
+    );
+    expect(cleared.streamingEndpoint).toBeUndefined();
+    expect(cleared.streamingApiKey).toBeUndefined();
+  });
+
   it("identifies rejected transcription addresses", () => {
     expect(() =>
       serializeAsOwner({

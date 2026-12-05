@@ -845,6 +845,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
       <IncomingCall
         bots={bootstrapMe?.phoneCallsEnabled ? bots : []}
         transcribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
+        streamingTranscription={voiceStatus?.streamingTranscription}
         onAnswered={(botId) => navigate(`/app/${botId}`)}
       />
 

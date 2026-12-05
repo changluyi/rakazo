@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recheckSessionOnUnauthorized, rpc } from "../query/rpc.js";
 import { pickUp } from "./call-pickup.js";
 import { ECHO_GUARD_MS, endCall, getSnapshot, startCall, toggleMute } from "./call-session";
+import { createCallStreamingMic } from "./call-streaming-mic.js";
 import { dictation, usesServerDictation } from "./dictation.js";
 import { speaker } from "./tts.js";
 
@@ -32,6 +33,7 @@ vi.mock("./call-pickup.js", () => ({
 }));
 
 vi.mock("./dictation.js", () => ({
+  transcriptionLanguage: () => "en",
   usesServerDictation: vi.fn(() => false),
   dictation: {
     recording: false,
@@ -41,6 +43,8 @@ vi.mock("./dictation.js", () => ({
     subscribe: vi.fn(() => () => undefined),
   },
 }));
+
+vi.mock("./call-streaming-mic.js", () => ({ createCallStreamingMic: vi.fn() }));
 
 vi.mock("./tts.js", () => ({
   speaker: {
@@ -56,6 +60,7 @@ vi.mock("./tts.js", () => ({
 }));
 
 vi.mock("../query/rpc.js", () => ({
+  selectedSpaceId: () => "current-space",
   recheckSessionOnUnauthorized: vi.fn(),
   rpc: {
     threads: {
@@ -112,6 +117,68 @@ describe("call session", () => {
       muted: false,
     });
     expect(listen).toHaveBeenCalledWith(expect.objectContaining({ transcribe: true }));
+  });
+
+  it("shows provisional words alongside bot audio and sends only the final live result", async () => {
+    const mic = { active: true, begin: vi.fn(() => true), pause: vi.fn() };
+    vi.mocked(createCallStreamingMic).mockReturnValueOnce(mic);
+    await answeredCall({
+      botId: "call-bot",
+      botName: "Ada",
+      transcribe: true,
+      streamingTranscription: true,
+      autoLanguage: true,
+      spaceId: "call-space",
+    });
+    const [options, captions] = vi.mocked(createCallStreamingMic).mock.calls[0]!;
+    const botSpeech = vi.mocked(speaker.subscribe).mock.calls.at(-1)?.[0];
+    botSpeech?.({ status: "speaking", caption: "Today is sunny." });
+    captions.partial("turn", "What about");
+    expect(getSnapshot()).toMatchObject({
+      caption: "Today is sunny.",
+      heard: "What about",
+    });
+    expect(send).not.toHaveBeenCalled();
+    await captions.final("turn", "What about tomorrow?");
+    expect(options.spaceId).toBe("call-space");
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "What about tomorrow?" }),
+    );
+    expect(listen).not.toHaveBeenCalled();
+    expect(mic.pause).not.toHaveBeenCalled();
+  });
+
+  it("pauses live capture on mute and ignores a final that arrives afterward", async () => {
+    const mic = { active: true, begin: vi.fn(() => true), pause: vi.fn() };
+    vi.mocked(createCallStreamingMic).mockReturnValueOnce(mic);
+    await answeredCall({ botId: "call-bot", botName: "Ada", streamingTranscription: true });
+    const captions = vi.mocked(createCallStreamingMic).mock.calls[0]?.[1];
+    toggleMute();
+    await captions?.final("turn", "Please send this");
+    expect(mic.pause).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps playing when live recognition finalizes speaker echo", async () => {
+    vi.mocked(createCallStreamingMic).mockReturnValueOnce({
+      active: true,
+      begin: vi.fn(() => true),
+      pause: vi.fn(),
+    });
+    const reply = "The hotel reservation is confirmed for Friday.";
+    await answeredCall({
+      botId: "call-bot",
+      botName: "Ada",
+      streamingTranscription: true,
+      answered: { callId: "call-1", opening: reply },
+    });
+    vi.mocked(speaker.subscribe).mock.calls.at(-1)?.[0]({ status: "speaking", caption: reply });
+    vi.mocked(speaker.stop).mockClear();
+    const captions = vi.mocked(createCallStreamingMic).mock.calls[0]?.[1];
+    await captions?.final("echo", reply);
+    expect(speaker.stop).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(getSnapshot()?.phase).toBe("speaking");
   });
 
   it("releases the microphone after an empty give-up without retrying automatically", async () => {
@@ -1481,6 +1548,30 @@ describe("call session", () => {
   });
 
   describe("a reply said as it is written", () => {
+    it("keeps the caller's live draft visible as the bot speaks more of its reply", async () => {
+      const mic = { active: true, begin: vi.fn(() => true), pause: vi.fn() };
+      vi.mocked(createCallStreamingMic).mockReturnValueOnce(mic);
+      await answeredCall({ botId: "call-bot", botName: "Ada", streamingTranscription: true });
+      const captions = vi.mocked(createCallStreamingMic).mock.calls[0]![1];
+      const feed = vi.mocked(runThreadSubscription).mock.calls[0]![0];
+      getThread.mockResolvedValue(
+        snapshot([streamingMessage("Booked for Friday. The ho", true)], runningRun) as never,
+      );
+      await captions.final("first-turn", "Book the flight");
+
+      captions.partial("next-turn", "星期六");
+      getThread.mockResolvedValue(
+        snapshot(
+          [streamingMessage("Booked for Friday. The hotel is close. Any", true)],
+          runningRun,
+        ) as never,
+      );
+      await feed.refresh();
+
+      expect(queue).toHaveBeenCalledTimes(2);
+      expect(getSnapshot()?.heard).toBe("星期六");
+    });
+
     it("waits for the whole reply when the server does not mark its text as shown", async () => {
       await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: false });
       const feed = vi.mocked(runThreadSubscription).mock.calls[0]?.[0];
@@ -2187,6 +2278,23 @@ describe("answered incoming call", () => {
     await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
     expect(listen).toHaveBeenCalled();
     expect(speak).toHaveBeenCalledOnce();
+  });
+
+  it("starts streaming recognition while preparing an answered call's opening", async () => {
+    const mic = { active: true, begin: vi.fn(() => true), pause: vi.fn() };
+    vi.mocked(createCallStreamingMic).mockReturnValueOnce(mic);
+    startCall({
+      botId: "call-bot",
+      botName: "Ada",
+      streamingTranscription: true,
+      answered: { callId: "bot-call-1", opening: "Hi!" },
+    });
+    expect(mic.begin).not.toHaveBeenCalled();
+    await flushMicrotasks();
+
+    expect(mic.begin).toHaveBeenCalledOnce();
+    expect(speak).toHaveBeenCalledOnce();
+    expect(listen).not.toHaveBeenCalled();
   });
 
   it("hangs up on the bot's call id", async () => {

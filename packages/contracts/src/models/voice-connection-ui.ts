@@ -9,12 +9,13 @@ const CONNECTION_FIELDS = [
   "ttsModel",
   "sttModel",
   "sttBaseUrl",
+  "streamingEndpoint",
   "transcriptionVocabulary",
 ] as const;
 
 export type VoiceDraftField = "voiceId" | (typeof CONNECTION_FIELDS)[number];
 type VoiceConnectionDraft = Record<
-  (typeof CONNECTION_FIELDS)[number] | "apiKey" | "sttApiKey",
+  (typeof CONNECTION_FIELDS)[number] | "apiKey" | "sttApiKey" | "streamingApiKey",
   string | undefined
 >;
 
@@ -31,7 +32,23 @@ export function remainingVoiceDraftEdits(
   const vocabularyChanged = current.transcriptionVocabulary !== sent.transcriptionVocabulary;
   if (vocabularyChanged || current.apiKey !== sent.apiKey) remaining.add("baseUrl");
   if (vocabularyChanged || current.sttApiKey !== sent.sttApiKey) remaining.add("sttBaseUrl");
+  if (current.streamingApiKey !== sent.streamingApiKey) remaining.add("streamingEndpoint");
   return remaining;
+}
+
+/** An untouched realtime connection stays saved, while an erased address clears it. */
+export function streamingVoiceConnectionInput(
+  edited: ReadonlySet<VoiceDraftField>,
+  endpoint: string,
+  apiKey: string,
+): { streamingEndpoint?: string; streamingApiKey?: string } {
+  if (!edited.has("streamingEndpoint")) return {};
+  const streamingEndpoint = endpoint.trim();
+  const streamingApiKey = apiKey.trim();
+  return {
+    streamingEndpoint,
+    ...(streamingEndpoint && streamingApiKey ? { streamingApiKey } : {}),
+  };
 }
 
 /** Offers a Models connection or sign-in and omits the connection that already serves voice. */

@@ -17,6 +17,7 @@ import {
   remainingVoiceDraftEdits,
   savedVoiceTranscriptionVocabulary,
   selectVoiceProvider,
+  streamingVoiceConnectionInput,
   voiceConnectionForm,
 } from "@rakazo/contracts";
 import { fetchFresh } from "@rakazo/core/query";
@@ -54,6 +55,7 @@ import { useBoundSpaceId, useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
 import { useEventListener } from "../../lib/use-event-listener";
 import { VoiceModelConnectionActions } from "./voice-model-connection-actions";
+import { VoiceTranscriptionServerFields } from "./voice-transcription-server-fields";
 
 export function VoiceSettingsOverlay({
   onClose,
@@ -100,8 +102,6 @@ export function VoiceSettingsOverlay({
   const ttsModelId = useId();
   const sttModelId = useId();
   const transcriptionVocabularyId = useId();
-  const sttBaseUrlId = useId();
-  const sttApiKeyId = useId();
   const providerSelectId = useId();
   const [catalog, setCatalog] = useState<VoiceCatalogEntry[]>(cached?.catalog ?? []);
   const [credentials, setCredentials] = useState<VoiceCredential[]>(cached?.credentials ?? []);
@@ -111,6 +111,10 @@ export function VoiceSettingsOverlay({
   const providerRef = useRef(provider);
   // Fields the user changed since the form was last filled; a background refresh keeps them.
   const edited = useRef(new Set<VoiceDraftField>());
+  const edit = (field: VoiceDraftField, set: (value: string) => void) => (value: string) => {
+    edited.current.add(field);
+    set(value);
+  };
   // Each list remembers its provider, so one provider's voices never show under another.
   const [voiceList, setVoiceList] = useState<{ provider: string; voices: VoiceInfo[] }>({
     provider: cached?.provider ?? "",
@@ -134,6 +138,10 @@ export function VoiceSettingsOverlay({
   const [sttModel, setSttModel] = useState(cached?.credential?.sttModel ?? "");
   const [sttBaseUrl, setSttBaseUrl] = useState(cached?.credential?.sttEndpoint ?? "");
   const [sttApiKey, setSttApiKey] = useState("");
+  const [streamingEndpoint, setStreamingEndpoint] = useState(
+    cached?.credential?.streamingEndpoint ?? "",
+  );
+  const [streamingApiKey, setStreamingApiKey] = useState("");
   // The connection fields as last rendered, read when a connect finishes.
   const connection = useRef({
     speechModel,
@@ -144,6 +152,8 @@ export function VoiceSettingsOverlay({
     sttBaseUrl,
     apiKey,
     sttApiKey,
+    streamingEndpoint,
+    streamingApiKey,
   });
   connection.current = {
     speechModel,
@@ -154,6 +164,8 @@ export function VoiceSettingsOverlay({
     sttBaseUrl,
     apiKey,
     sttApiKey,
+    streamingEndpoint,
+    streamingApiKey,
   };
   const speechModelSave = useRef<string | null>(null);
   const voicesRequest = useRef(0);
@@ -224,6 +236,7 @@ export function VoiceSettingsOverlay({
     if (!keep("sttModel")) setSttModel(cred?.sttModel ?? "");
     if (!keep("transcriptionVocabulary")) setTranscriptionVocabulary(undefined);
     if (!keep("sttBaseUrl")) setSttBaseUrl(cred?.sttEndpoint ?? "");
+    if (!keep("streamingEndpoint")) setStreamingEndpoint(cred?.streamingEndpoint ?? "");
     if (!cred) {
       setVoiceList({ provider: nextProvider, voices: [] });
       return Promise.resolve();
@@ -269,6 +282,7 @@ export function VoiceSettingsOverlay({
   async function chooseProvider(nextProvider: string) {
     setApiKey("");
     setSttApiKey("");
+    setStreamingApiKey("");
     setError(null);
     const cred = credentials.find((entry) => entry.provider === nextProvider);
     if (
@@ -403,6 +417,11 @@ export function VoiceSettingsOverlay({
                   : {}),
                 sttBaseUrl: sttBaseUrl.trim(),
                 sttApiKey: sentSttApiKey.trim(),
+                ...streamingVoiceConnectionInput(
+                  edited.current,
+                  streamingEndpoint,
+                  streamingApiKey,
+                ),
               }
             : {}),
         });
@@ -413,6 +432,7 @@ export function VoiceSettingsOverlay({
       // A key typed while the connect ran was not saved; keep it for the next try.
       setApiKey((current) => (current === sentApiKey ? "" : current));
       setSttApiKey((current) => (current === sentSttApiKey ? "" : current));
+      setStreamingApiKey((current) => (current === sent.streamingApiKey ? "" : current));
       // The connect saved the voice the server kept for these values, and the
       // disabled field cannot hold a newer edit, so the voice follows the saved one.
       edited.current.delete("voiceId");
@@ -449,6 +469,7 @@ export function VoiceSettingsOverlay({
       }
       setApiKey("");
       setSttApiKey("");
+      setStreamingApiKey("");
       if (providerId === providerRef.current) setVoiceId("");
       const drop = (current: VoiceCredential[]) =>
         current.filter((entry) => entry.provider !== providerId);
@@ -663,10 +684,7 @@ export function VoiceSettingsOverlay({
                           autoComplete="off"
                           spellCheck={false}
                           value={baseUrl}
-                          onChange={(event) => {
-                            edited.current.add("baseUrl");
-                            setBaseUrl(event.target.value);
-                          }}
+                          onChange={(event) => edit("baseUrl", setBaseUrl)(event.target.value)}
                           placeholder="http://192.168.1.10:8880/v1"
                         />
                       </Field>
@@ -708,10 +726,7 @@ export function VoiceSettingsOverlay({
                             spellCheck={false}
                             value={ttsModel}
                             maxLength={200}
-                            onChange={(event) => {
-                              edited.current.add("ttsModel");
-                              setTtsModel(event.target.value);
-                            }}
+                            onChange={(event) => edit("ttsModel", setTtsModel)(event.target.value)}
                             placeholder={DEFAULT_COMPATIBLE_TTS_MODEL}
                           />
                         </Field>
@@ -725,10 +740,7 @@ export function VoiceSettingsOverlay({
                             spellCheck={false}
                             value={sttModel}
                             maxLength={200}
-                            onChange={(event) => {
-                              edited.current.add("sttModel");
-                              setSttModel(event.target.value);
-                            }}
+                            onChange={(event) => edit("sttModel", setSttModel)(event.target.value)}
                             placeholder={DEFAULT_COMPATIBLE_STT_MODEL}
                           />
                         </Field>
@@ -756,41 +768,29 @@ export function VoiceSettingsOverlay({
                             />
                           </Field>
                         ) : null}
-                        <Field className="mt-5">
-                          <FieldLabel htmlFor={sttBaseUrlId}>
-                            <Trans>Transcription server URL</Trans>
-                          </FieldLabel>
-                          <Input
-                            id={sttBaseUrlId}
-                            type="url"
-                            autoComplete="off"
-                            spellCheck={false}
-                            value={sttBaseUrl}
-                            onChange={(event) => {
-                              edited.current.add("sttBaseUrl");
-                              setSttBaseUrl(event.target.value);
-                            }}
-                            placeholder={baseUrl.trim() || "http://192.168.1.10:8880/v1"}
+                        <VoiceTranscriptionServerFields
+                          endpointLabel={t`Transcription server URL`}
+                          keyLabel={t`Transcription API key`}
+                          endpoint={sttBaseUrl}
+                          apiKey={sttApiKey}
+                          endpointPlaceholder={baseUrl.trim() || "http://192.168.1.10:8880/v1"}
+                          keyPlaceholder={t`Optional`}
+                          onEndpointChange={edit("sttBaseUrl", setSttBaseUrl)}
+                          onKeyChange={edit("sttBaseUrl", setSttApiKey)}
+                        />
+                        {selected.streamingTranscription || credential?.streamingEndpoint ? (
+                          <VoiceTranscriptionServerFields
+                            endpointLabel={t`Realtime transcription URL`}
+                            keyLabel={t`Realtime transcription API key`}
+                            endpoint={streamingEndpoint}
+                            apiKey={streamingApiKey}
+                            endpointPlaceholder="wss://"
+                            keyPlaceholder={
+                              credential?.streamingEndpoint ? t`Paste a replacement key` : undefined
+                            }
+                            onEndpointChange={edit("streamingEndpoint", setStreamingEndpoint)}
+                            onKeyChange={edit("streamingEndpoint", setStreamingApiKey)}
                           />
-                        </Field>
-                        {sttBaseUrl.trim() ? (
-                          <Field className="mt-5">
-                            <FieldLabel htmlFor={sttApiKeyId}>
-                              <Trans>Transcription API key</Trans>
-                            </FieldLabel>
-                            <Input
-                              id={sttApiKeyId}
-                              type="password"
-                              autoComplete="new-password"
-                              value={sttApiKey}
-                              onChange={(event) => {
-                                // The key belongs to this address, so a refresh must not swap it.
-                                edited.current.add("sttBaseUrl");
-                                setSttApiKey(event.target.value);
-                              }}
-                              placeholder={t`Optional`}
-                            />
-                          </Field>
                         ) : null}
                       </>
                     ) : null}

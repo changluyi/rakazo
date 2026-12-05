@@ -25,7 +25,7 @@ try {
   const server = serve({ fetch: app.fetch, port: env.port, hostname: env.apiHost }, () => {
     logger.info("api listening", { "http.host": env.apiHost, "http.port": env.port });
   });
-  // Desktop apps hold an outbound socket so bots can reach the user's own computer.
+  // Device connections and realtime call transcription use the API's upgrade handler.
   if (handleUpgrade) server.on("upgrade", handleUpgrade);
 
   // A stop that hands runs back is killed 30 seconds after the signal; leave time for stop().

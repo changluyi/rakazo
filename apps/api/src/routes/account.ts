@@ -100,6 +100,8 @@ export function accountRoutes(ctx: RouterContext) {
   const releaseFreshness = createReleaseFreshness({ revision: deps.env?.gitSha });
   const preferencesChanged = (userId: string) =>
     deps.events.publishSpaceChange?.(accountPreferencesChangesScope(userId), "preferences");
+  const voiceChanged = (userId: string) =>
+    Promise.all([preferencesChanged(userId), deps.voiceStreamChanges?.publish(userId)]);
 
   return {
     releaseFreshness: authed.releaseFreshness.handler(async ({ context }) => {
@@ -127,6 +129,7 @@ export function accountRoutes(ctx: RouterContext) {
           await tx.aiDataConsent.deleteMany({ where });
           await tx.aiDataDecline.deleteMany({ where });
         });
+        await deps.voiceStreamChanges?.publish(context.actor.userId);
         return aiConsentStatus(deps, context.actor);
       }),
     },
@@ -723,20 +726,22 @@ export function accountRoutes(ctx: RouterContext) {
           baseUrl: input.baseUrl,
           sttBaseUrl: input.sttBaseUrl,
           sttApiKey: input.sttApiKey,
+          streamingEndpoint: input.streamingEndpoint,
+          streamingApiKey: input.streamingApiKey,
           ttsModel: input.ttsModel,
           sttModel: input.sttModel,
           transcriptionVocabulary: input.transcriptionVocabulary,
           scope: input.scope,
           signal: context.signal,
         });
-        await preferencesChanged(context.actor.userId);
+        await voiceChanged(context.actor.userId);
         return credential;
       }),
       disconnect: authed.voice.disconnect.handler(async ({ context, input }) => {
         const result = await disconnectVoiceCredential(deps, context.actor, {
           provider: input.provider,
         });
-        await preferencesChanged(context.actor.userId);
+        await voiceChanged(context.actor.userId);
         return result;
       }),
       setVoice: authed.voice.setVoice.handler(async ({ context, input }) => {
@@ -761,7 +766,7 @@ export function accountRoutes(ctx: RouterContext) {
             { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
           ),
         );
-        await preferencesChanged(context.actor.userId);
+        await voiceChanged(context.actor.userId);
         return toVoiceStatus(cred);
       }),
       setSpeechModel: authed.voice.setSpeechModel.handler(async ({ context, input }) => {

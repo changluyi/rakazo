@@ -409,6 +409,47 @@ it("discloses a separate self-hosted transcription server as its own recipient",
   expect(JSON.stringify(status)).toContain("http://100.64.0.11:9000");
 });
 
+it("allows realtime recognition separately from batch recognition and synthesis", async () => {
+  const { deps, actor, upsert } = setup();
+  const credential = { provider: "openai-compatible", secretId: "voice-secret" };
+  vi.mocked(deps.prisma.userVoicePreference.findFirst).mockResolvedValue({ credential } as never);
+  vi.mocked(deps.prisma.userVoicePreference.findMany).mockResolvedValue([{ credential }] as never);
+  vi.mocked(deps.prisma.secret.findFirst).mockResolvedValue({
+    id: "voice-secret",
+    ciphertext: "fixture",
+  } as never);
+  deps.secrets = {
+    load: vi.fn().mockResolvedValue(
+      JSON.stringify({
+        kind: "openai_compatible",
+        baseUrl: "https://speech.example/v1",
+        sttBaseUrl: "https://recognition.example/v1",
+        streamingEndpoint: "wss://realtime.example/live?model=fixture",
+        streamingApiKey: "fixture-key",
+      }),
+    ),
+  } as never;
+  const realtime = await aiConsentStatus(deps, actor, {
+    uses: ["voice"],
+    voiceOperation: "stream_transcribe",
+  });
+  expect(realtime.recipients.map(({ name }) => name)).toEqual([
+    "Self-hosted (wss://realtime.example)",
+  ]);
+  const key = realtime.recipients.map((recipient) => recipient.key);
+  expect(
+    (await aiConsentStatus(deps, actor, { uses: ["voice"] })).recipients.map(({ key }) => key),
+  ).not.toContain(key[0]);
+  await allowAiConsent(deps, actor, {
+    scope: realtime.scope,
+    version: realtime.version,
+    keys: key,
+  });
+  expect(upsert).toHaveBeenCalledWith(
+    expect.objectContaining({ create: expect.objectContaining({ recipientKey: key[0] }) }),
+  );
+});
+
 it("discloses the Space's own voices where it overrides voice", async () => {
   const { deps, actor } = setup();
   Object.assign(deps.prisma, {

@@ -10,10 +10,24 @@ export async function hasCredentialVoiceConsent(
   credential: string,
   operation: "synthesize" | "transcribe" = "transcribe",
 ): Promise<boolean> {
+  return hasVoiceEndpointConsent(
+    prisma,
+    actor,
+    provider,
+    voiceEndpoint(provider, credential, operation),
+  );
+}
+
+export async function hasVoiceEndpointConsent(
+  prisma: Pick<PrismaClient, "aiDataConsent">,
+  actor: Pick<Actor, "userId" | "spaceId">,
+  provider: string,
+  baseUrl: string | undefined,
+): Promise<boolean> {
   const recipient = aiRecipient({
     provider,
     use: "voice",
-    baseUrl: voiceEndpoint(provider, credential, operation),
+    baseUrl,
   });
   if (!recipient) return true;
   const allowed = await prisma.aiDataConsent.findFirst({

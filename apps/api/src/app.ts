@@ -117,7 +117,7 @@ import { mountBillingRoutes } from "./billing/billing-webhook.js";
 import { mountBotAccess, prepareMcpAuthorization } from "./bot-access/public-api-routes.js";
 import { mountBotAvatarFiles } from "./bots/bot-avatar-file.js";
 import { createSpeechSummarizer } from "./calls/speech-summary.js";
-import { mountVoiceHttpRoutes } from "./calls/voice.js";
+import { createVoiceStreamChanges, mountVoiceRoutes } from "./calls/voice-routes.js";
 import { homeRetentionSweep } from "./computers/home-retention.js";
 import { localSignupAdmitter, mountLocalComputerHost } from "./computers/local-settings.js";
 import { mountScreenTarget } from "./computers/screen-proxy.js";
@@ -666,6 +666,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       providerId: meetingProvider.describe().id,
       enabled: (spaceId) => meetings.enabled(spaceId),
     });
+  const voiceStreamChanges = createVoiceStreamChanges(realtime);
   const routerDeps: RouterDeps = {
     organizationLoginBrowser: await organizationLoginBrowser(env.encryptionKey),
     // The server's own screen is independent of a routine's paired-computer approval.
@@ -705,6 +706,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     pushTokens,
     workActivities,
     events,
+    voiceStreamChanges: env.phoneCallsEnabled ? voiceStreamChanges : undefined,
     ticketChanges,
     boardEvents,
     auth,
@@ -868,7 +870,11 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   mountBotAccess(app, { ...routerDeps, router, encryptionKey: env.encryptionKey }, mcpAuth);
   mountAccountExportRoute(app, { prisma, auth, artifacts, home });
   mountAuditExportRoute(app, { prisma, sessionActor, env });
-  mountVoiceHttpRoutes(app, { prisma, secrets, env }, (c) => sessionActor(c.req.raw), env);
+  const handleUpgrade = mountVoiceRoutes(app, { prisma, secrets, env }, sessionActor, {
+    signal: shutdown.signal,
+    otherUpgrade: userDeviceHub?.handleUpgrade,
+    changes: voiceStreamChanges,
+  });
   mountAccountImportRoute(
     app,
     { ...spaceDeletionDeps, maxArtifactBytes: env.maxUploadSizeBytes, realtime },
@@ -917,7 +923,6 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
           teamChat,
         })
       : undefined;
-
   app.route(
     "/",
     healthRoutes(
@@ -939,7 +944,6 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       databaseProbe(prisma),
     ),
   );
-
   let stopped: Promise<void> | undefined;
   return {
     app,
@@ -955,7 +959,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     runtime,
     awaitIdle: inMemoryJobs ? () => inMemoryJobs.awaitIdle() : undefined,
     backgroundFailures: inMemoryJobs ? () => inMemoryJobs.failureCounts() : undefined,
-    handleUpgrade: userDeviceHub?.handleUpgrade,
+    handleUpgrade,
     stop: (options = {}) => {
       if (!options.letRunsFinish) runDrain.end();
       stopped ??= (async () => {

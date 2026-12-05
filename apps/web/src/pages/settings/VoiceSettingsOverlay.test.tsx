@@ -347,6 +347,66 @@ it("connects a self-hosted speech server by URL without a key", async () => {
   }
 });
 
+it("connects realtime transcription alongside a saved speech provider", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const saved = {
+    ...fish,
+    provider: "openai-compatible",
+    endpoint: "https://speech.example.test/v1",
+    sttEndpoint: "https://recognizer.example.test/v1",
+  };
+  const streamingEndpoint = "wss://recognizer.example.test/realtime?model=fixture";
+  voice.catalog.mockResolvedValue([
+    {
+      id: saved.provider,
+      name: "Self-hosted",
+      description: "",
+      transcribe: true,
+      streamingTranscription: true,
+    },
+  ]);
+  voice.credentials.mockResolvedValue([saved]);
+  voice.status.mockResolvedValue({ ready: true, provider: saved.provider });
+  voice.voices.mockResolvedValue([]);
+  voice.connect.mockResolvedValue({ ...saved, streamingEndpoint });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  async function type(input: HTMLInputElement, value: string) {
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  try {
+    await act(async () => {
+      root.render(
+        withQueries(<VoiceSettingsOverlay embedded scope="account" onClose={() => undefined} />),
+      );
+    });
+    await type(labelledInput(container, "Realtime transcription URL"), streamingEndpoint);
+    await type(labelledInput(container, "Realtime transcription API key"), " realtime-test-key ");
+    const reconnect = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Reconnect",
+    );
+    expect(reconnect).toBeDefined();
+    await act(async () => reconnect?.click());
+    expect(voice.connect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseUrl: saved.endpoint,
+        sttBaseUrl: saved.sttEndpoint,
+        streamingEndpoint,
+        streamingApiKey: "realtime-test-key",
+      }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([
   { field: "Server URL", value: "http://100.64.0.11:8880/v1" },
   { field: "Transcription server URL", value: "http://100.64.0.12:9000" },

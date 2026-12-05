@@ -14,6 +14,7 @@ import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
   remainingVoiceDraftEdits,
   savedVoiceTranscriptionVocabulary,
+  streamingVoiceConnectionInput,
   voiceConnectionForm,
 } from "@rakazo/contracts";
 import { fetchFresh, writeSaved } from "@rakazo/core/query";
@@ -51,6 +52,7 @@ import { settingsRpc, settingsTarget } from "../../lib/query/settings-target";
 import { loadDeviceVoiceEnabled, saveDeviceVoiceEnabled } from "../../lib/voice/device-voice";
 import { speakText } from "../../lib/voice/voice";
 import { createVoiceStyles } from "../../lib/voice/voice-settings-styles";
+import { VoiceTranscriptionServerFields } from "../../lib/voice/voice-transcription-server-fields";
 
 const DEVICE_CHOICE = "device";
 
@@ -124,6 +126,10 @@ export default function VoiceSettings() {
   const [sttModel, setSttModel] = useState(cached?.credential?.sttModel ?? "");
   const [sttBaseUrl, setSttBaseUrl] = useState(cached?.credential?.sttEndpoint ?? "");
   const [sttApiKey, setSttApiKey] = useState("");
+  const [streamingEndpoint, setStreamingEndpoint] = useState(
+    cached?.credential?.streamingEndpoint ?? "",
+  );
+  const [streamingApiKey, setStreamingApiKey] = useState("");
   // The provider whose API key form is unfolded below its model connection choices.
   const [keyFormProvider, setKeyFormProvider] = useState<string | null>(null);
   // The connection fields as last rendered, read when a connect finishes.
@@ -136,6 +142,8 @@ export default function VoiceSettings() {
     sttBaseUrl,
     apiKey,
     sttApiKey,
+    streamingEndpoint,
+    streamingApiKey,
   });
   connection.current = {
     speechModel,
@@ -146,6 +154,8 @@ export default function VoiceSettings() {
     sttBaseUrl,
     apiKey,
     sttApiKey,
+    streamingEndpoint,
+    streamingApiKey,
   };
   // Fields typed into since the last load; an opening refresh keeps them only while their
   // provider stays selected.
@@ -208,6 +218,7 @@ export default function VoiceSettings() {
         ["ttsModel", setTtsModel, cred?.ttsModel],
         ["sttModel", setSttModel, cred?.sttModel],
         ["sttBaseUrl", setSttBaseUrl, cred?.sttEndpoint],
+        ["streamingEndpoint", setStreamingEndpoint, cred?.streamingEndpoint],
       ];
       for (const [field, set, value] of fields) if (!edited.current.has(field)) set(value ?? "");
       if (!edited.current.has("transcriptionVocabulary")) setTranscriptionVocabulary(undefined);
@@ -377,6 +388,7 @@ export default function VoiceSettings() {
       }
       setApiKey("");
       setSttApiKey("");
+      setStreamingApiKey("");
       setVoiceId(cred?.voiceId ?? "");
       setSpeechModel(cred?.speechModel ?? "");
       setVoices([]);
@@ -464,6 +476,7 @@ export default function VoiceSettings() {
                 : {}),
               sttBaseUrl: sttBaseUrl.trim(),
               sttApiKey: sentSttApiKey.trim(),
+              ...streamingVoiceConnectionInput(edited.current, streamingEndpoint, streamingApiKey),
             }
           : {}),
       });
@@ -477,6 +490,7 @@ export default function VoiceSettings() {
         configured: true,
         ready: Boolean(connected.voiceId),
         transcribe: Boolean(selected.transcribe),
+        streamingTranscription: Boolean(connected.streamingEndpoint),
         provider: connected.provider,
         voiceId: connected.voiceId ?? "",
       };
@@ -494,6 +508,7 @@ export default function VoiceSettings() {
       // A key typed while the connect ran was not saved; keep it for the next try.
       setApiKey((current) => (current === sentApiKey ? "" : current));
       setSttApiKey((current) => (current === sentSttApiKey ? "" : current));
+      setStreamingApiKey((current) => (current === sent.streamingApiKey ? "" : current));
       edited.current = remainingVoiceDraftEdits(edited.current, sent, connection.current);
       await load(selected.id, { keepForm: true }).catch((err: unknown) =>
         setError(errorText(err, t`Could not load voice settings`)),
@@ -521,6 +536,7 @@ export default function VoiceSettings() {
       }
       setApiKey("");
       setSttApiKey("");
+      setStreamingApiKey("");
       const drop = (current: VoiceCredential[] = []) =>
         current.filter((entry) => entry.provider !== providerId);
       loadRevision.current += 1;
@@ -786,36 +802,30 @@ export default function VoiceSettings() {
                     />
                   </>
                 ) : null}
-                <Text style={styles.fieldLabel}>{t`Transcription server URL`}</Text>
-                <TextInput
-                  accessibilityLabel={t`Transcription server URL`}
-                  autoCapitalize="none"
-                  autoComplete="off"
-                  autoCorrect={false}
-                  inputMode="url"
-                  keyboardType="url"
-                  value={sttBaseUrl}
-                  onChangeText={edit("sttBaseUrl", setSttBaseUrl)}
-                  placeholder={baseUrl.trim() || "http://192.168.1.10:8880/v1"}
-                  placeholderTextColor={native.tertiaryLabel}
-                  style={styles.input}
-                  textContentType="URL"
+                <VoiceTranscriptionServerFields
+                  styles={styles}
+                  endpointLabel={t`Transcription server URL`}
+                  keyLabel={t`Transcription API key`}
+                  endpoint={sttBaseUrl}
+                  apiKey={sttApiKey}
+                  endpointPlaceholder={baseUrl.trim() || "http://192.168.1.10:8880/v1"}
+                  keyPlaceholder={t`Optional`}
+                  onEndpointChange={edit("sttBaseUrl", setSttBaseUrl)}
+                  onKeyChange={edit("sttBaseUrl", setSttApiKey)}
                 />
-                {sttBaseUrl.trim() ? (
-                  <TextInput
-                    accessibilityLabel={t`Transcription API key`}
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    autoCorrect={false}
-                    importantForAutofill="no"
-                    value={sttApiKey}
-                    // The key belongs to this address, so a refresh must not swap it.
-                    onChangeText={edit("sttBaseUrl", setSttApiKey)}
-                    placeholder={t`Optional`}
-                    placeholderTextColor={native.tertiaryLabel}
-                    secureTextEntry
-                    style={styles.input}
-                    textContentType="none"
+                {selected.streamingTranscription || credential?.streamingEndpoint ? (
+                  <VoiceTranscriptionServerFields
+                    styles={styles}
+                    endpointLabel={t`Realtime transcription URL`}
+                    keyLabel={t`Realtime transcription API key`}
+                    endpoint={streamingEndpoint}
+                    apiKey={streamingApiKey}
+                    endpointPlaceholder="wss://"
+                    keyPlaceholder={
+                      credential?.streamingEndpoint ? t`Paste a replacement key` : undefined
+                    }
+                    onEndpointChange={edit("streamingEndpoint", setStreamingEndpoint)}
+                    onKeyChange={edit("streamingEndpoint", setStreamingApiKey)}
                   />
                 ) : null}
               </>

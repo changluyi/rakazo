@@ -3,7 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
+import { USER_DEVICE_CONNECT_PATH, VOICE_STREAM_PATH } from "@rakazo/contracts";
 import type { PreviewServer } from "vite";
 import { preview } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
@@ -119,8 +119,23 @@ describe("apiProxy", () => {
     expect(await response.json()).toMatchObject({ "x-forwarded-for": "203.0.113.9, 127.0.0.1" });
   });
 
+  it("forwards the realtime transcription socket with the browser session and origin", async () => {
+    const { target, upgrades } = await startApi();
+    const port = await startPreview(target);
+    await expect(
+      upgrade(port, {
+        path: `${VOICE_STREAM_PATH}?callId=call`,
+        headers: { Cookie: "session=fixture", Origin: "https://app.example.test" },
+      }),
+    ).resolves.toBe(101);
+    expect(upgrades).toEqual([
+      expect.objectContaining({ cookie: "session=fixture", origin: "https://app.example.test" }),
+    ]);
+  });
+
   it.each([
     "/api/threads",
+    `${VOICE_STREAM_PATH}/extra`,
     "/rpc",
     "/unrelated",
     `${USER_DEVICE_CONNECT_PATH}%2f..%2fthreads`,

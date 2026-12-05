@@ -7556,6 +7556,10 @@ msgstr "聆聽中…"
 msgid "Live board updates are unavailable."
 msgstr "看板即時更新無法使用。"
 
+#: apps/web/src/lib/calls/call-session.ts
+msgid "Live transcription paused. Switching to regular transcription."
+msgstr "即時轉錄已暫停，正在切換到一般轉錄。"
+
 #: apps/mobile/app/(settings)/general.tsx
 msgid "Live update settings"
 msgstr "即時更新設定"
@@ -10153,6 +10157,16 @@ msgstr "讀取"
 #: apps/web/src/pages/shell/bots/import-status.ts
 msgid "Ready"
 msgstr "就緒"
+
+#: apps/mobile/app/(settings)/voice.tsx
+#: apps/web/src/pages/settings/VoiceSettingsOverlay.tsx
+msgid "Realtime transcription API key"
+msgstr "即時轉錄 API 金鑰"
+
+#: apps/mobile/app/(settings)/voice.tsx
+#: apps/web/src/pages/settings/VoiceSettingsOverlay.tsx
+msgid "Realtime transcription URL"
+msgstr "即時轉錄 URL"
 
 #: apps/web/src/pages/plugins/PluginSubmissionsPanel.tsx
 msgid "Reason"

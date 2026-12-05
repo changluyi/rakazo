@@ -7555,6 +7555,10 @@ msgstr "Listening…"
 msgid "Live board updates are unavailable."
 msgstr "Live board updates are unavailable."
 
+#: apps/web/src/lib/calls/call-session.ts
+msgid "Live transcription paused. Switching to regular transcription."
+msgstr "Live transcription paused. Switching to regular transcription."
+
 #: apps/mobile/app/(settings)/general.tsx
 msgid "Live update settings"
 msgstr "Live update settings"
@@ -10152,6 +10156,16 @@ msgstr "Reads"
 #: apps/web/src/pages/shell/bots/import-status.ts
 msgid "Ready"
 msgstr "Ready"
+
+#: apps/mobile/app/(settings)/voice.tsx
+#: apps/web/src/pages/settings/VoiceSettingsOverlay.tsx
+msgid "Realtime transcription API key"
+msgstr "Realtime transcription API key"
+
+#: apps/mobile/app/(settings)/voice.tsx
+#: apps/web/src/pages/settings/VoiceSettingsOverlay.tsx
+msgid "Realtime transcription URL"
+msgstr "Realtime transcription URL"
 
 #: apps/web/src/pages/plugins/PluginSubmissionsPanel.tsx
 msgid "Reason"

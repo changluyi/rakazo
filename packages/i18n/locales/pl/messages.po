@@ -7555,6 +7555,10 @@ msgstr "Nasłuchiwanie…"
 msgid "Live board updates are unavailable."
 msgstr "Aktualizacje tablicy na żywo są niedostępne."
 
+#: apps/web/src/lib/calls/call-session.ts
+msgid "Live transcription paused. Switching to regular transcription."
+msgstr "Transkrypcja na żywo została wstrzymana. Przełączanie na zwykłą transkrypcję."
+
 #: apps/mobile/app/(settings)/general.tsx
 msgid "Live update settings"
 msgstr "Ustawienia aktualizacji na żywo"
@@ -10152,6 +10156,16 @@ msgstr "Odczyt"
 #: apps/web/src/pages/shell/bots/import-status.ts
 msgid "Ready"
 msgstr "Gotowe"
+
+#: apps/mobile/app/(settings)/voice.tsx
+#: apps/web/src/pages/settings/VoiceSettingsOverlay.tsx
+msgid "Realtime transcription API key"
+msgstr "Klucz API transkrypcji na żywo"
+
+#: apps/mobile/app/(settings)/voice.tsx
+#: apps/web/src/pages/settings/VoiceSettingsOverlay.tsx
+msgid "Realtime transcription URL"
+msgstr "Adres URL transkrypcji na żywo"
 
 #: apps/web/src/pages/plugins/PluginSubmissionsPanel.tsx
 msgid "Reason"

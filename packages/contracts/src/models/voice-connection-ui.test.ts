@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { voiceConnectionForm } from "./voice-connection-ui.js";
+import { streamingVoiceConnectionInput, voiceConnectionForm } from "./voice-connection-ui.js";
 
 const entry = {
   id: "xai",
@@ -73,5 +73,26 @@ describe("voiceConnectionForm", () => {
         modelSignIn: "Sign in",
       });
     }
+  });
+});
+
+describe("streamingVoiceConnectionInput", () => {
+  const edited = new Set(["streamingEndpoint"] as const);
+  const address = "wss://speech.example.test/realtime";
+
+  it("keeps saved streaming settings when another field was edited", () => {
+    expect(streamingVoiceConnectionInput(new Set(["ttsModel"]), address, "")).toEqual({});
+  });
+
+  it("carries a blank address to remove the connection without sending its key", () => {
+    expect(streamingVoiceConnectionInput(edited, " ", "unused-test-key")).toEqual({
+      streamingEndpoint: "",
+    });
+  });
+
+  it("omits an empty key on an address edit", () => {
+    expect(streamingVoiceConnectionInput(edited, ` ${address} `, " ")).toEqual({
+      streamingEndpoint: address,
+    });
   });
 });

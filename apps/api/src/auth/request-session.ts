@@ -76,8 +76,13 @@ export function requestSessions({ auth, prisma }: { auth: Auth; prisma: PrismaCl
    * browser makes itself carries no Space header, so its route may name the Space instead. A
    * paused Space answers 403, as its RPC procedures do.
    */
-  const sessionActor = async (request: Request, spaceId?: string | null) => {
-    const actor = (await requestSession(request, false, spaceId ?? undefined))?.actor ?? null;
+  const sessionActor = async (
+    request: Request,
+    spaceId?: string | null,
+    disableRefresh = false,
+  ) => {
+    const actor =
+      (await requestSession(request, disableRefresh, spaceId ?? undefined))?.actor ?? null;
     if (actor) enrichLogContext({ "user.id": actor.userId, "space.id": actor.spaceId });
     if (actor && (await spacePaused(prisma, actor.spaceId))) {
       const refusal = new SpacePausedError();

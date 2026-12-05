@@ -70,6 +70,9 @@ export interface OpenAiCompatibleVoiceSecret {
   apiKey?: string;
   /** Sent only to `sttBaseUrl`; `apiKey` never reaches the transcription server. */
   sttApiKey?: string;
+  /** An independent realtime recognizer and the key sent only to that endpoint. */
+  streamingEndpoint?: string;
+  streamingApiKey?: string;
   ttsModel: string;
   sttModel: string;
   transcriptionVocabulary?: string;
@@ -105,6 +108,8 @@ export function serializeOpenAiCompatibleVoiceSecret(
     sttBaseUrl?: string;
     apiKey?: string;
     sttApiKey?: string;
+    streamingEndpoint?: string;
+    streamingApiKey?: string;
     ttsModel?: string;
     sttModel?: string;
     transcriptionVocabulary?: string;
@@ -149,12 +154,24 @@ export function serializeOpenAiCompatibleVoiceSecret(
   }
   const transcriptionVocabulary =
     input.transcriptionVocabulary?.trim() ?? sameStt?.transcriptionVocabulary;
+  const streamingEndpoint = input.streamingEndpoint?.trim() ?? previous?.streamingEndpoint;
+  if (!streamingEndpoint && input.streamingApiKey?.trim()) {
+    throw new ConnectionSetupError("Enter a realtime transcription URL for this API key.");
+  }
+  const streamingApiKey = streamingEndpoint
+    ? input.streamingApiKey?.trim() ||
+      (previous?.streamingEndpoint === streamingEndpoint ? previous.streamingApiKey : undefined)
+    : undefined;
+  if (streamingEndpoint && (!streamingApiKey || !/^[\x21-\x7e]{8,512}$/.test(streamingApiKey))) {
+    throw new ConnectionSetupError("Enter an API key for the realtime transcription server.");
+  }
   const secret: OpenAiCompatibleVoiceSecret = {
     kind: "openai_compatible",
     baseUrl,
     ...(sttBaseUrl ? { sttBaseUrl: sttBaseUrl } : {}),
     ...(apiKey ? { apiKey } : {}),
     ...(sttApiKey ? { sttApiKey } : {}),
+    ...(streamingEndpoint && streamingApiKey ? { streamingEndpoint, streamingApiKey } : {}),
     ...(transcriptionVocabulary ? { transcriptionVocabulary } : {}),
     ttsModel: modelIdOrDefault(
       input.ttsModel || same?.ttsModel,
@@ -199,6 +216,9 @@ export function parseOpenAiCompatibleVoiceSecret(plaintext: string): OpenAiCompa
     ...(typeof record.sttApiKey === "string" && record.sttApiKey
       ? { sttApiKey: record.sttApiKey }
       : {}),
+    ...(typeof record.streamingEndpoint === "string" && typeof record.streamingApiKey === "string"
+      ? { streamingEndpoint: record.streamingEndpoint, streamingApiKey: record.streamingApiKey }
+      : {}),
     transcriptionVocabulary:
       typeof record.transcriptionVocabulary === "string"
         ? record.transcriptionVocabulary
@@ -213,6 +233,7 @@ export interface OpenAiCompatibleVoiceServer {
   endpoint: string;
   /** Empty when the main server transcribes. */
   sttEndpoint: string;
+  streamingEndpoint?: string;
   ttsModel: string;
   sttModel: string;
   transcriptionVocabulary?: string;
@@ -228,6 +249,7 @@ export function openAiCompatibleVoiceServer(
     return {
       endpoint: normalizeOpenAiCompatibleBaseUrl(secret.baseUrl),
       sttEndpoint: secret.sttBaseUrl ? normalizeOpenAiCompatibleBaseUrl(secret.sttBaseUrl) : "",
+      ...(secret.streamingEndpoint ? { streamingEndpoint: secret.streamingEndpoint } : {}),
       ttsModel: secret.ttsModel,
       sttModel: secret.sttModel,
       transcriptionVocabulary: secret.transcriptionVocabulary,
@@ -661,6 +683,7 @@ export const openAiCompatibleVoice: VoiceProviderDefinition = {
     name: "Self-hosted",
     description: "Any OpenAI-compatible speech server, like Kokoro or Whisper.",
     serverEndpoint: true,
+    streamingTranscription: true,
     transcribe: true,
     transcriptionVocabulary: true,
     freeformVoice: true,

@@ -62,6 +62,7 @@ export async function aiConsentStatus(
   }
   const uses = query.uses ?? ["model", "memory", "voice"];
   const transcribeOnly = query.voiceOperation === "transcribe";
+  const streamingOnly = query.voiceOperation === "stream_transcribe";
   const synthesizeOnly = query.voiceOperation === "synthesize";
   const modelsEnabled = uses.includes("model") && deps.env.agentRuntime !== "scripted";
   const target =
@@ -263,7 +264,7 @@ export async function aiConsentStatus(
       );
     }
   }
-  if (uses.includes("voice") && !voices.some((voice) => voice.isDefault)) {
+  if (uses.includes("voice") && !streamingOnly && !voices.some((voice) => voice.isDefault)) {
     const included = await includedVoice(deps, actor, query.settingsScope);
     if (included)
       for (const recipient of deploymentVoiceRecipients(included.deployment, {
@@ -275,6 +276,16 @@ export async function aiConsentStatus(
   for (const voice of voices) {
     // A self-hosted server is disclosed by its own origin, like a custom model endpoint.
     const server = await voiceCredentialServer(deps, actor, voice.credential);
+    if (server?.streamingEndpoint && (streamingOnly || (!query.uses && !query.voiceOperation))) {
+      add(
+        aiRecipient({
+          provider: voice.credential.provider,
+          use: "voice",
+          baseUrl: server.streamingEndpoint,
+        }),
+      );
+    }
+    if (streamingOnly) continue;
     const baseUrl = transcribeOnly ? server?.sttEndpoint || server?.endpoint : server?.endpoint;
     add(
       aiRecipient({

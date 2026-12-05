@@ -63,9 +63,10 @@ export async function ensureVoiceConsent(
   spaceId: string | null,
   scope?: SettingsScope,
   signal?: AbortSignal,
+  voiceOperation?: "stream_transcribe",
 ) {
   signal?.throwIfAborted();
-  const key = JSON.stringify([spaceId, scope]);
+  const key = JSON.stringify([spaceId, scope, voiceOperation]);
   if ((allowedUntil.get(key) ?? 0) > Date.now()) return;
   const generation = consentGeneration;
   const client = createSpaceRpc(spaceId);
@@ -73,7 +74,7 @@ export async function ensureVoiceConsent(
     uses: ["voice"],
     status: () =>
       client.aiConsent.status(
-        { uses: ["voice"], ...(scope ? { settingsScope: scope } : {}) },
+        { uses: ["voice"], settingsScope: scope, voiceOperation },
         { signal },
       ),
     prompt: async (recipient, privacyUrl) => {
@@ -85,7 +86,7 @@ export async function ensureVoiceConsent(
       signal?.throwIfAborted();
       return client.aiConsent.allow({ ...input, ...(scope ? { settingsScope: scope } : {}) });
     },
-    coalesceKey: JSON.stringify([spaceId, scope, signal ? ++requestSerial : null]),
+    coalesceKey: JSON.stringify([key, signal ? ++requestSerial : null]),
   });
   signal?.throwIfAborted();
   if (generation === consentGeneration) allowedUntil.set(key, Date.now() + CONSENT_CACHE_MS);

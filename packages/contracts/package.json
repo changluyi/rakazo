@@ -11,6 +11,7 @@
       "default": "./src/index.ts"
     },
     "./chart-limits": "./src/threads/chart-limits.ts",
+    "./voice-stream-path": "./src/models/voice-stream-path.ts",
     "./local-settings": "./src/clients/local-settings.js",
     "./agent-import": {
       "types": "./src/integrations/agent-import.ts",

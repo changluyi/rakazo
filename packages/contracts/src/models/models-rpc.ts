@@ -237,6 +237,10 @@ export const modelsRpc = {
             sttBaseUrl: z.string().max(2048).optional(),
             /** Sent only to the transcription server; blank keeps the saved one. */
             sttApiKey: z.string().max(4096).optional(),
+            /** A realtime transcription endpoint; omitted keeps the saved one, blank clears it. */
+            streamingEndpoint: z.string().max(2048).optional(),
+            /** Sent only to the realtime endpoint; omission keeps its saved key. */
+            streamingApiKey: z.string().max(4096).optional(),
             ttsModel: z.string().max(200).optional(),
             sttModel: z.string().max(200).optional(),
             /** Omitted keeps the hint for the same server. Blank clears it. */
