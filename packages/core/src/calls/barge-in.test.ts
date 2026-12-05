@@ -77,6 +77,11 @@ describe("call barge-in", () => {
       expect(isCallBargeIn("yeah")).toBe(false);
     });
 
+    it("keeps playing through repeated Chinese filler sounds", () => {
+      expect(isCallBargeIn("嗯嗯，啊，哦")).toBe(false);
+      expect(isInterimCallBargeIn("嗯嗯，啊，哦")).toBe(false);
+    });
+
     it.each(["我在查看GitHub的状态", "我正在核对GitHub2的状态"])(
       "keeps playing when the mixed-script reply %j leaks back",
       (text) => {

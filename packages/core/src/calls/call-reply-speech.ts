@@ -143,7 +143,9 @@ export function createCallReplySpeech() {
         current.said = keysOf(liveSentences(live.blocks, false));
         const tail = live.blocks.at(-1);
         if (tail?.kind === "progress" && tail.shown) {
-          current.cutOff = keysOf(sentencesOf(tail.text)).at(-1);
+          const sentence = sentencesOf(tail.text).at(-1);
+          current.cutOff =
+            sentence && !endsWithCjkTerminator(sentence) ? sentenceKey(sentence) : undefined;
         }
       }
       current.held = true;
@@ -237,6 +239,11 @@ function textSentences(blocks: readonly MessageBlock[]): string[] {
   );
 }
 
+/** These sentence marks need no following text to distinguish them from an abbreviation. */
+function endsWithCjkTerminator(sentence: string | undefined): boolean {
+  return /[。！？｡]["'”’」』）】)\]]*$/u.test(sentence ?? "");
+}
+
 /**
  * The live message as sentences: text that ended before a step, then the shown text still
  * streaming, whose last sentence may still grow unless the whole of it is wanted.
@@ -247,7 +254,8 @@ function liveSentences(blocks: readonly MessageBlock[], whole: boolean): string[
     if (block.kind === "text") sentences.push(...sentencesOf(block.text));
     else if (block.kind === "progress" && block.shown) {
       const streaming = sentencesOf(block.text);
-      sentences.push(...(whole ? streaming : streaming.slice(0, -1)));
+      if (!whole && !endsWithCjkTerminator(streaming.at(-1))) streaming.pop();
+      sentences.push(...streaming);
     }
   }
   return sentences;

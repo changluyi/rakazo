@@ -17,11 +17,7 @@ import { forwardsToApi, hostAllowed } from "./api-proxy.js";
 import { appendForwardedFor } from "./forwarded-for.js";
 import { CONTENT_TYPES } from "./missing-asset.js";
 import type { Middleware } from "./preview-middleware.js";
-import {
-  attachPreviewMiddleware,
-  hostedVoiceSocket,
-  webServerSettings,
-} from "./preview-middleware.js";
+import { attachPreviewMiddleware, webServerSettings } from "./preview-middleware.js";
 import { novncRequestPath } from "./screen-proxy.js";
 
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding"]);
@@ -206,7 +202,6 @@ export function createWebServer(root: string, env: NodeJS.ProcessEnv): http.Serv
       .end("Blocked request. This host is not allowed.");
   });
   server.on("upgrade", (req, socket, head) => {
-    if (hostedVoiceSocket(req.url, settings)) return;
     if (!hostAllowed(req.headers.host, settings.allowedHosts)) {
       socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
       return;

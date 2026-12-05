@@ -182,7 +182,6 @@ async function startProxy() {
     desktopStackToken: "",
     instanceTheme: undefined,
     publicOrigin: undefined,
-    liveVoiceOrigin: undefined,
     imageTag: "edge",
     appPolicy: "",
   };

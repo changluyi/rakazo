@@ -7,6 +7,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("picks up after one ring tone when the microphone is ready", async () => {
+  vi.useFakeTimers();
+  const stopTrack = vi.fn();
+  vi.stubGlobal("navigator", {
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: stopTrack }] }) },
+  });
+  const pickedUp = vi.fn();
+  const pending = pickUp(new AbortController().signal).then(pickedUp);
+
+  await vi.advanceTimersByTimeAsync(1_049);
+  expect(pickedUp).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(pickedUp).toHaveBeenCalledOnce();
+  await pending;
+});
+
 it("stops ringing immediately on abort and releases a late microphone grant", async () => {
   vi.useFakeTimers();
   const stopTone = vi.fn();

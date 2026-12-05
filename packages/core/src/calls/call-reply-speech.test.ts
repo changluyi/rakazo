@@ -70,6 +70,23 @@ describe("createCallReplySpeech", () => {
     expect(reply.speech.take(reply.messages, "run-1")).toBe("");
   });
 
+  it("says a sentence closed by Chinese punctuation without waiting for the next sentence", () => {
+    const reply = call();
+    expect(reply.hear(shownText("可以帮你"))).toBe("");
+    expect(reply.hear(shownDelta("。"))).toBe("可以帮你。");
+    expect(reply.hear(shownDelta("我先看看"))).toBe("");
+    expect(reply.speech.finish("run-1", "可以帮你。我先看看。", "message-1")).toBe("我先看看。");
+  });
+
+  it("keeps the next sentence when it starts like a complete sentence heard before an interruption", () => {
+    const reply = call();
+    expect(reply.hear(shownText("我懂了。"))).toBe("我懂了。");
+    reply.speech.seal(reply.messages, "run-1");
+    expect(reply.speech.finish("run-1", "我懂了。我懂了你的意思。", "message-1")).toBe(
+      "我懂了你的意思。",
+    );
+  });
+
   it("says nothing the server did not mark as shown, and leaves the final text as it is", () => {
     const reply = call();
     expect(

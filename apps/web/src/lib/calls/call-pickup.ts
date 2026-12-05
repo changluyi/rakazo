@@ -1,10 +1,11 @@
 /** Ringback while the call connects: one tone, then a pause, like a phone line. */
 const RINGBACK_HZ = 425;
+const TONE_START_MS = 50;
 const TONE_MS = 1_000;
 const PAUSE_MS = 4_000;
 const TONE_GAIN = 0.08;
 /** Even an instant pickup rings once, so the call reads as a call and not a glitch. */
-const MIN_RING_MS = 2_000;
+const MIN_RING_MS = TONE_START_MS + TONE_MS;
 
 /**
  * Rings until the call can talk: at least one tone, and until the browser has
@@ -77,7 +78,7 @@ function startRingback(): { stop: () => void } {
   oscillator.connect(gain);
   gain.connect(context.destination);
   const period = (TONE_MS + PAUSE_MS) / 1000;
-  const start = context.currentTime + 0.05;
+  const start = context.currentTime + TONE_START_MS / 1000;
   // Scheduled ahead on the audio clock; a ring longer than this falls silent, not stuck.
   for (let index = 0; index < 12; index += 1) {
     gain.gain.setValueAtTime(TONE_GAIN, start + index * period);
