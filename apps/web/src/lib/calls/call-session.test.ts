@@ -15,7 +15,7 @@ import { recheckSessionOnUnauthorized, rpc } from "../query/rpc.js";
 import { pickUp } from "./call-pickup.js";
 import { ECHO_GUARD_MS, endCall, getSnapshot, startCall, toggleMute } from "./call-session";
 import { createCallStreamingMic } from "./call-streaming-mic.js";
-import { dictation, usesServerDictation } from "./dictation.js";
+import { dictation } from "./dictation.js";
 import { speaker } from "./tts.js";
 
 // The macro compiles away in the app build; tests run the source, so tag the template as-is.
@@ -34,10 +34,7 @@ vi.mock("./call-pickup.js", () => ({
 
 vi.mock("./dictation.js", () => ({
   transcriptionLanguage: () => "en",
-  usesServerDictation: vi.fn(() => false),
   dictation: {
-    recording: false,
-    recordingOrStarting: false,
     listen: vi.fn(async () => undefined),
     stop: vi.fn(),
     subscribe: vi.fn(() => () => undefined),
@@ -844,93 +841,30 @@ describe("call session", () => {
     expect(listen).not.toHaveBeenCalled();
   });
 
-  it("keeps a recording off until the reply finishes, so it never records the reply", async () => {
-    vi.mocked(usesServerDictation).mockReturnValue(true);
-    try {
-      await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
-      getThread.mockResolvedValue(
-        snapshot([botMessage("message-1", "Booked for Friday")]) as never,
-      );
-      await heard("book the flight");
-
-      const speech = vi.mocked(speaker.subscribe).mock.calls[0]?.[0];
+  it.each([false, true])(
+    "keeps a call recording open as a reply starts (auto: %s)",
+    async (auto) => {
+      await answeredCall({
+        botId: "call-bot",
+        botName: "Ada",
+        transcribe: true,
+        autoLanguage: auto,
+      });
+      const capture = listen.mock.calls.at(-1)?.[0];
+      expect(capture?.replyPlaying?.()).toBe(false);
+      vi.mocked(dictation.stop).mockClear();
       listen.mockClear();
+      const speech = vi.mocked(speaker.subscribe).mock.calls[0]?.[0];
       speech?.({ status: "speaking", caption: "Booked for Friday" });
-      await Promise.resolve();
-      expect(getSnapshot()?.phase).toBe("speaking");
+      expect(capture?.replyPlaying?.()).toBe(true);
+      expect(dictation.stop).not.toHaveBeenCalled();
       expect(listen).not.toHaveBeenCalled();
-      expect(usesServerDictation).toHaveBeenCalledWith(true);
-
       speech?.({ status: "idle" });
       await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
       expect(getSnapshot()?.phase).toBe("listening");
-      expect(listen).toHaveBeenCalledOnce();
-    } finally {
-      vi.mocked(usesServerDictation).mockReturnValue(false);
-    }
-  });
-
-  it("stops a recording that is still open when a reply starts playing", async () => {
-    vi.mocked(usesServerDictation).mockReturnValue(true);
-    try {
-      await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
-      vi.mocked(dictation.stop).mockClear();
-      listen.mockClear();
-      const mic = dictation as unknown as { recording: boolean };
-      mic.recording = true;
-
-      const speech = vi.mocked(speaker.subscribe).mock.calls[0]?.[0];
-      speech?.({ status: "speaking", caption: "Booked for Friday" });
-      await Promise.resolve();
-      mic.recording = false;
-      expect(dictation.stop).toHaveBeenCalledWith("cancel");
       expect(listen).not.toHaveBeenCalled();
-
-      speech?.({ status: "idle" });
-      await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
-      expect(listen).toHaveBeenCalledOnce();
-    } finally {
-      vi.mocked(usesServerDictation).mockReturnValue(false);
-    }
-  });
-
-  it("cancels a pending automatic-language microphone before playback", async () => {
-    await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true, autoLanguage: true });
-    const mic = dictation as { recordingOrStarting: boolean };
-    mic.recordingOrStarting = true;
-    listen.mockClear();
-    vi.mocked(dictation.stop).mockClear();
-    const speech = vi.mocked(speaker.subscribe).mock.calls[0]?.[0];
-    try {
-      speech?.({ status: "speaking" });
-      expect(dictation.stop).toHaveBeenCalledWith("cancel");
-      expect(listen).not.toHaveBeenCalled();
-      speech?.({ status: "idle" });
-      await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS - 1);
-      expect(listen).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(listen).toHaveBeenCalledWith(
-        expect.objectContaining({ autoLanguage: true, transcribe: true }),
-      );
-    } finally {
-      mic.recordingOrStarting = false;
-    }
-  });
-
-  it("lets a finished recording's transcription land when a reply starts", async () => {
-    vi.mocked(usesServerDictation).mockReturnValue(true);
-    try {
-      await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
-      vi.mocked(dictation.stop).mockClear();
-
-      const speech = vi.mocked(speaker.subscribe).mock.calls[0]?.[0];
-      speech?.({ status: "speaking", caption: "Booked for Friday" });
-      await Promise.resolve();
-      expect(dictation.stop).not.toHaveBeenCalled();
-    } finally {
-      vi.mocked(usesServerDictation).mockReturnValue(false);
-    }
-  });
+    },
+  );
 
   it("waits out speaker echo when an automatic transcription finishes empty", async () => {
     await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true, autoLanguage: true });
@@ -975,24 +909,48 @@ describe("call session", () => {
     },
   );
 
-  it("stops a fallback recording that starts while the reply plays", async () => {
-    await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
-    const speech = vi.mocked(speaker.subscribe).mock.calls[0]?.[0];
-    speech?.({ status: "speaking", caption: "Booked for Friday" });
-    await Promise.resolve();
-    vi.mocked(dictation.stop).mockClear();
-    listen.mockClear();
+  it("stops playback for a confirmed batch interruption with automatic language", async () => {
+    await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true, autoLanguage: true });
+    await speakingReply("Booked for Friday");
+    const capture = listen.mock.calls.at(-1)?.[0];
+    expect(capture?.replyPlaying?.()).toBe(true);
+    send.mockClear();
+    vi.mocked(speaker.stop).mockClear();
+    capture?.onFinal("wait, change that to Monday", true);
+    expect(speaker.stop).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "wait, change that to Monday" }),
+    );
+    expect(getSnapshot()?.phase).toBe("thinking");
+  });
 
-    const mic = dictation as unknown as { recording: boolean };
-    const watcher = vi.mocked(dictation.subscribe).mock.calls.at(-1)?.[0];
-    mic.recording = true;
-    watcher?.({ status: "listening", transcript: "" });
-    mic.recording = false;
-    expect(dictation.stop).toHaveBeenCalledWith("cancel");
+  it("keeps listening when a batch result during playback is echo or a backchannel", async () => {
+    await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true, autoLanguage: true });
+    const reply = "The hotel reservation is confirmed for Friday.";
+    await speakingReply(reply);
+    send.mockClear();
+    vi.mocked(speaker.stop).mockClear();
+    for (const text of [reply, "嗯", ""]) {
+      const capture = listen.mock.calls.at(-1)?.[0];
+      listen.mockClear();
+      capture?.onFinal(text, true);
+      expect(listen).toHaveBeenCalledOnce();
+      expect(getSnapshot()?.phase).toBe("speaking");
+    }
+    expect(speaker.stop).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
 
+  it("discards a backchannel recorded over playback even if it arrives after playback", async () => {
+    await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true, autoLanguage: true });
+    const speech = await speakingReply("Booked for Friday");
+    const capture = listen.mock.calls.at(-1)?.[0];
     speech?.({ status: "idle" });
     await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
-    expect(listen).toHaveBeenCalledOnce();
+    send.mockClear();
+    capture?.onFinal("嗯", true);
+    expect(send).not.toHaveBeenCalled();
+    expect(getSnapshot()?.phase).toBe("listening");
   });
 
   it("prepares the call's audio in the tap that starts it", () => {
@@ -1722,7 +1680,7 @@ describe("call session", () => {
       receipt.resolve({ runId: "run-2", taskId: "task-2" });
     });
 
-    it("waits out echo when an automatic call's streamed run is cancelled", async () => {
+    it("keeps the active recording when an automatic call's streamed run is cancelled", async () => {
       await answeredCall({
         botId: "call-bot",
         botName: "Ada",
@@ -1738,6 +1696,7 @@ describe("call session", () => {
       speech?.({ status: "speaking" });
       speech?.({ status: "idle" });
       expect(getSnapshot()?.phase).toBe("thinking");
+      expect(listen).toHaveBeenCalledTimes(2);
       listen.mockClear();
 
       feed?.applyEvent({
@@ -1750,7 +1709,8 @@ describe("call session", () => {
       await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS - 1);
       expect(listen).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(listen).toHaveBeenCalledOnce();
+      expect(listen).not.toHaveBeenCalled();
+      expect(getSnapshot()?.phase).toBe("listening");
     });
 
     it.each([false, true])("handles empty dictation between sentences (auto: %s)", async (auto) => {
@@ -1775,42 +1735,37 @@ describe("call session", () => {
       await onFinal?.("");
       await Promise.resolve();
       expect(getSnapshot()?.phase).toBe("thinking");
-      expect(listen).toHaveBeenCalledTimes(auto ? 0 : 1);
+      expect(listen).toHaveBeenCalledOnce();
       expect(speaker.stop).not.toHaveBeenCalled();
     });
 
-    it("never cancels dictation between sentences, with server dictation kept shut", async () => {
-      vi.mocked(usesServerDictation).mockReturnValue(true);
-      try {
-        await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
-        const feed = vi.mocked(runThreadSubscription).mock.calls[0]?.[0];
-        const speech = vi.mocked(speaker.subscribe).mock.calls.at(-1)?.[0];
-        getThread.mockResolvedValue(
-          snapshot([streamingMessage("Booked for Friday. The ho", true)], runningRun) as never,
-        );
-        await heard("book the flight");
-        speech?.({ status: "speaking", caption: "Booked for Friday." });
-        speech?.({ status: "idle" });
-        await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
-        listen.mockClear();
-        vi.mocked(dictation.stop).mockClear();
-
-        getThread.mockResolvedValue(
-          snapshot(
-            [streamingMessage("Booked for Friday. The hotel is close. Any", true)],
-            runningRun,
-          ) as never,
-        );
-        await feed?.refresh();
-        speech?.({ status: "speaking", caption: "The hotel is close." });
-        speech?.({ status: "idle" });
-        await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
-        expect(getSnapshot()?.phase).toBe("thinking");
-        expect(listen).not.toHaveBeenCalled();
-        expect(dictation.stop).not.toHaveBeenCalled();
-      } finally {
-        vi.mocked(usesServerDictation).mockReturnValue(false);
-      }
+    it("keeps the same recording between spoken sentences with server transcription", async () => {
+      await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
+      const feed = vi.mocked(runThreadSubscription).mock.calls[0]?.[0];
+      const speech = vi.mocked(speaker.subscribe).mock.calls.at(-1)?.[0];
+      getThread.mockResolvedValue(
+        snapshot([streamingMessage("Booked for Friday. The ho", true)], runningRun) as never,
+      );
+      await heard("book the flight");
+      speech?.({ status: "speaking", caption: "Booked for Friday." });
+      speech?.({ status: "idle" });
+      await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+      expect(listen).toHaveBeenCalledTimes(2);
+      listen.mockClear();
+      vi.mocked(dictation.stop).mockClear();
+      getThread.mockResolvedValue(
+        snapshot(
+          [streamingMessage("Booked for Friday. The hotel is close. Any", true)],
+          runningRun,
+        ) as never,
+      );
+      await feed?.refresh();
+      speech?.({ status: "speaking", caption: "The hotel is close." });
+      speech?.({ status: "idle" });
+      await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+      expect(getSnapshot()?.phase).toBe("thinking");
+      expect(listen).not.toHaveBeenCalled();
+      expect(dictation.stop).not.toHaveBeenCalled();
     });
 
     it("keeps a backchannel between sentences from becoming a turn", async () => {

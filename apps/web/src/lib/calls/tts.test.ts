@@ -65,6 +65,21 @@ function stubAudio(play: (audio: { onended: (() => void) | null }) => Promise<vo
 }
 
 describe("Speaker", () => {
+  it("starts a short call reply with a single synthesis request", async () => {
+    stubAudio((audio) => {
+      queueMicrotask(() => audio.onended?.());
+      return Promise.resolve();
+    });
+    const speaker = new Speaker();
+    await expect(speaker.speak("好的，我们继续。", { callId: "call-1" })).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "/api/voice/speak",
+      expect.objectContaining({
+        body: JSON.stringify({ text: "好的，我们继续。", callId: "call-1" }),
+      }),
+    );
+  });
+
   it("says queued text after what is playing, rendering it meanwhile, without a gap", async () => {
     let finish: () => void = () => undefined;
     stubAudio((audio) => {

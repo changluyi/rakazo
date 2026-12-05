@@ -2,10 +2,12 @@ import { t } from "@lingui/core/macro";
 import type { SettingsScope } from "@rakazo/contracts";
 import type { SpeechFeed } from "@rakazo/core";
 import {
+  CALL_STREAM_MAX_CHARS,
   createSpeechFeed,
   readVoiceAudio,
   readVoiceError,
   requestDeadline,
+  toUtterances,
   VOICE_RESPONSE_TIMEOUT_MS,
   withAbort,
 } from "@rakazo/core";
@@ -201,6 +203,8 @@ export class Speaker {
   ): Promise<string[]> {
     await ensureVoiceConsent(spaceId, opts.scope, signal);
     signal.throwIfAborted();
+    // Short call replies fit the shared splitter. Synthesis checks the voice and consent again.
+    if (opts.callId && text.length <= CALL_STREAM_MAX_CHARS) return toUtterances(text);
     const body = await rpc.voice.prepare(
       { text, voiceId: opts.voiceId, botId: opts.botId, scope: opts.scope },
       { signal, context: { spaceId } },

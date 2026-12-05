@@ -40,7 +40,7 @@ import { errorText } from "../query/user-error";
 import { callAutoLanguage } from "./call-language-preference.js";
 import { pickUp } from "./call-pickup.js";
 import { createCallStreamingMic } from "./call-streaming-mic.js";
-import { dictation, transcriptionLanguage, usesServerDictation } from "./dictation.js";
+import { dictation, transcriptionLanguage } from "./dictation.js";
 import { speaker } from "./tts.js";
 
 /** `ringing` until the call picks up; the rest describe the conversation. */
@@ -116,9 +116,9 @@ let hangUpAfterReply = false;
 /** The bot hung up itself: its farewell is the last thing this call speaks. */
 let botEndedCall = false;
 let hangUpTimer: ReturnType<typeof setTimeout> | null = null;
-/** Pending echo guard: the microphone stays shut until it fires. */
+/** Pending echo guard between playback ending and returning to idle listening. */
 let guardTimer: ReturnType<typeof setTimeout> | null = null;
-/** A finished recording waiting for playback and its echo guard to end. */
+/** Batch speech captured before a reply can finish processing while the reply plays. */
 let pendingTranscript: string | undefined;
 /** Whether dictation is running, so playback can leave it open instead of restarting it. */
 let micOpen = false;
@@ -232,11 +232,6 @@ export function startCall(call: {
     if (speech.status === "speaking" || preparingForBatchDictation) {
       bargedIn = false;
       set({ phase: "speaking", caption: speech.caption ?? "" });
-      if (micOpen && (autoLanguage ? dictation.recordingOrStarting : dictation.recording)) {
-        dictation.stop("cancel");
-        micOpen = false;
-      }
-      // Device and streaming recognition can listen while a reply is playing.
       void openMic();
     } else if (speech.status === "idle" && state.phase !== "listening" && !bargedIn) {
       set({ caption: "" });
@@ -249,11 +244,6 @@ export function startCall(call: {
   });
   unsubDictation = dictation.subscribe((heard) => {
     if (!state || streamingMic?.active) return;
-    if (state.phase === "speaking" && dictation.recording) {
-      dictation.stop("cancel");
-      micOpen = false;
-      return;
-    }
     if (heard.status === "listening") {
       set({ heard: pendingCallSecretAsk(thread) ? "" : heard.transcript });
       watchInterim(heard.transcript);
@@ -626,7 +616,7 @@ async function listen() {
     return;
   }
   if (final !== undefined) {
-    await handleTranscript(final);
+    await handleTranscript(final, {});
     return;
   }
   await openMic();
@@ -634,10 +624,7 @@ async function listen() {
 
 /** Starts dictation unless it is already running, muted, or waiting on a typed secret. */
 async function openMic() {
-  if (!canCaptureMic(state) || micOpen || streamingMic?.begin()) return;
-  if (autoLanguage) {
-    if (state.phase === "speaking" || replyStillWritten()) return;
-  } else if (state.phase === "speaking" && usesServerDictation(transcribe)) return;
+  if (!canCaptureMic(state) || micOpen || pendingTranscript || streamingMic?.begin()) return;
   micOpen = true;
   try {
     await dictation.listen({
@@ -645,7 +632,9 @@ async function openMic() {
       callId,
       transcribe,
       ...(autoLanguage ? { autoLanguage } : {}),
-      onFinal: (text) => void handleTranscript(text),
+      // Keep the overlap even if the reply ends before the provider returns the text.
+      replyPlaying: () => state?.phase === "speaking" || speaker.isSpeaking(),
+      onFinal: (text, capturedOverReply) => void handleTranscript(text, { capturedOverReply }),
     });
   } catch (error) {
     micOpen = false;
@@ -686,45 +675,45 @@ function finishStreamingTranscript(id: string, text: string) {
     streamingDraft = null;
     interim.clear();
   }
-  return handleTranscript(text, true);
+  return handleTranscript(text, { streaming: true });
 }
 
-async function handleTranscript(text: string, streaming = false) {
-  if (!state) return;
-  if (streaming && !canCaptureMic(state)) return;
+function resumeAfterUnclearAudio() {
+  if ((state?.phase === "speaking" && !guardTimer) || replyStillWritten()) void openMic();
+  else void listen();
+}
+
+async function handleTranscript(
+  text: string,
+  { streaming, capturedOverReply }: { streaming?: true; capturedOverReply?: true },
+) {
+  if (!canCaptureMic(state)) return;
   if (!streaming) {
     // Regular dictation stopped itself to deliver this final.
     micOpen = false;
   }
   if (!text.trim()) {
-    // Between sentences of a reply still being written the turn stays the bot's.
-    if (replyStillWritten()) void openMic();
-    else void listen();
+    resumeAfterUnclearAudio();
     return;
   }
-  // A completed automatic transcript belongs to the next turn, not the reply being read.
-  if (
-    !streaming &&
-    autoLanguage &&
-    (state.phase === "speaking" || guardTimer || replyStillWritten())
-  ) {
+  const replyUnderWay = state.phase === "speaking" || speaker.isSpeaking() || replyStillWritten();
+  if (!streaming && autoLanguage && !capturedOverReply && (replyUnderWay || guardTimer)) {
     pendingTranscript = text;
     return;
   }
-  // Echo can look like an interruption to the recognizer, including in final transcripts.
-  if (spokenMemory.isEcho(text)) {
+  const spokenOverReply = replyUnderWay || capturedOverReply;
+  // Playback can leak into a recording. Require words that qualify as an interruption.
+  if (spokenOverReply ? !isCallBargeIn(text) : spokenMemory.isEcho(text)) {
     set({ heard: streamingDraft?.text ?? "" });
-    if (state.phase !== "speaking") void listen();
+    resumeAfterUnclearAudio();
     return;
   }
-  if (state.phase === "speaking" || replyStillWritten()) {
-    if (!isCallBargeIn(text)) {
-      set({ heard: "" });
-      void openMic();
-      return;
-    }
+  if (replyUnderWay) {
     // The caller talked over the reply: cut the audio, and never resume that message.
     bargedIn = true;
+    if (guardTimer) clearTimeout(guardTimer);
+    guardTimer = null;
+    pendingTranscript = undefined;
     speaker.stop();
     sealStream();
     set({ phase: "thinking", caption: "" });

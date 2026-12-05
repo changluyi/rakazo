@@ -23,6 +23,8 @@ export type DictationSnapshot = {
   error?: string;
 };
 
+type FinalTranscript = (text: string, capturedOverReply?: true) => void;
+
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 interface SpeechRecognitionLike {
@@ -44,6 +46,7 @@ const IDLE: DictationSnapshot = { status: "idle", transcript: "" };
  * under this, a finished turn is well over it.
  */
 const ENDPOINT_SILENCE_MS = 1200;
+const CALL_RECORDING_SILENCE_MS = 640;
 const ENDPOINT_TICK_MS = 80;
 const SILENCE_RMS = 0.035;
 export const MAX_ENDPOINT_RECORDING_MS = 30_000;
@@ -232,7 +235,9 @@ export class Dictation {
   private heardSpeech = false;
   /** Silence may end an endpoint turn: prior text, or energy in this recording. */
   private endpointArmed = false;
-  private onFinal: ((text: string) => void) | null = null;
+  private replyPlaying: (() => boolean) | undefined;
+  private capturedOverReply = false;
+  private onFinal: FinalTranscript | null = null;
   /** Mode of the running session: an endpoint turn reports back even without words. */
   private mode: DictationMode | null = null;
 
@@ -250,11 +255,6 @@ export class Dictation {
 
   get recording(): boolean {
     return this.media?.state === "recording";
-  }
-
-  /** A recorder still acquiring its track or capturing, not flushing its last audio. */
-  get recordingOrStarting(): boolean {
-    return this.recording || (!this.media && this.snapshot.status === "listening");
   }
 
   private set(next: DictationSnapshot) {
@@ -297,6 +297,8 @@ export class Dictation {
     this.speechSamples = 0;
     this.heardSpeech = false;
     this.endpointArmed = false;
+    this.replyPlaying = undefined;
+    this.capturedOverReply = false;
     this.onFinal = null;
     this.mode = null;
     if (this.snapshot.status !== "idle" || this.snapshot.error) this.set(IDLE);
@@ -308,7 +310,8 @@ export class Dictation {
     transcribe?: boolean;
     autoLanguage?: boolean;
     endpointMs?: number;
-    onFinal: (text: string) => void;
+    replyPlaying?: () => boolean;
+    onFinal: FinalTranscript;
   }): Promise<void> {
     this.stop("replace");
     this.requestCallId = opts.callId;
@@ -322,6 +325,7 @@ export class Dictation {
       return;
     }
     this.onFinal = opts.onFinal;
+    this.replyPlaying = opts.replyPlaying;
     this.mode = opts.mode;
     this.set({ status: "listening", transcript: "" });
     const transcribe = Boolean(opts.transcribe);
@@ -517,6 +521,9 @@ export class Dictation {
     spaceId: string | null,
     autoLanguage = false,
   ) {
+    const silenceMs = this.requestCallId
+      ? Math.min(endpointMs, CALL_RECORDING_SILENCE_MS)
+      : endpointMs;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -537,7 +544,7 @@ export class Dictation {
     this.heardSpeech = false;
     this.endpointArmed = keptSpeech;
     const endpoint = mode === "endpoint";
-    const monitoring = this.monitorInput(stream, mine, endpoint ? endpointMs : undefined);
+    const monitoring = this.monitorInput(stream, mine, endpoint ? silenceMs : undefined);
     if (endpoint && !monitoring) {
       for (const track of stream.getTracks()) track.stop();
       this.failListening(
@@ -608,6 +615,7 @@ export class Dictation {
         if (speech) {
           this.heardSpeech = true;
           this.endpointArmed = true;
+          if (this.replyPlaying?.()) this.capturedOverReply = true;
         }
         return speech;
       };
@@ -764,9 +772,13 @@ export class Dictation {
     const trimmed = text.trim();
     const onFinal = this.onFinal;
     const mode = this.mode;
+    const capturedOverReply = this.capturedOverReply;
     this.stop("submit");
     if (error) this.set({ ...IDLE, error });
-    if (trimmed) onFinal?.(trimmed);
+    if (trimmed) {
+      if (capturedOverReply) onFinal?.(trimmed, true);
+      else onFinal?.(trimmed);
+    }
     // An endpoint session ends with the attempt, words or not. Report the empty turn
     // too, so a caller holding the microphone open starts the next attempt; hold mode
     // watches for idle itself.

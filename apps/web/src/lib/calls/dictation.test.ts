@@ -564,15 +564,18 @@ describe("Dictation recorder fallback", () => {
   });
 
   it.each([
-    ["recorder fallback", "", 240, false],
-    ["desktop with automatic language", "Chrome", 240, true],
+    ["recorder fallback", "", 240, false, undefined, 240],
+    ["desktop with automatic language", "Chrome", 240, true, undefined, 240],
     [
       "phone with Web Speech available",
       "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
       undefined,
       false,
+      undefined,
+      1_200,
     ],
-  ] as const)("ends recording after silence: %s", async (_name, userAgent, endpointMs, auto) => {
+    ["call while the bot is speaking", "Chrome", undefined, true, "call-1", 640],
+  ] as const)("ends recording after silence: %s", async (_, userAgent, ms, auto, id, gap) => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const level = { current: 0.6 };
     class FakeAnalyser {
@@ -636,23 +639,28 @@ describe("Dictation recorder fallback", () => {
     vi.stubGlobal("MediaRecorder", FakeRecorder);
 
     const dictation = new Dictation();
+    let replyPlaying = Boolean(id);
     await dictation.listen({
       mode: "endpoint",
+      callId: id,
       transcribe: auto ? undefined : true,
       autoLanguage: auto,
-      endpointMs,
+      endpointMs: ms,
+      replyPlaying: () => replyPlaying,
       onFinal,
     });
     expect(recognition).not.toHaveBeenCalled();
     expect(dictation.state.status).toBe("listening");
     await vi.advanceTimersByTimeAsync(80);
+    replyPlaying = false;
     level.current = 0;
-    await vi.advanceTimersByTimeAsync((endpointMs ?? 1_200) - 80);
+    await vi.advanceTimersByTimeAsync(gap - 80);
     expect(stopped).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(onFinal).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(80);
-    await vi.waitFor(() => expect(onFinal).toHaveBeenCalledExactlyOnceWith(spoken));
+    const expected = id ? [spoken, true] : [spoken];
+    await vi.waitFor(() => expect(onFinal).toHaveBeenCalledExactlyOnceWith(...expected));
     expect(stopped).toHaveBeenCalledOnce();
     expect(track.stop).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
