@@ -76,6 +76,30 @@ describe("Dictation recorder fallback", () => {
     await vi.waitFor(() => expect(dictation.state.error).toBe("Consent refused"));
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("reports browser permission rejection as a blocked call microphone", async () => {
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: vi
+          .fn()
+          .mockRejectedValue(new DOMException("Permission denied", "NotAllowedError")),
+      },
+    });
+    const dictation = new Dictation();
+    await dictation.listen({
+      mode: "endpoint",
+      callId: "call-1",
+      transcribe: true,
+      autoLanguage: true,
+      onFinal: vi.fn(),
+    });
+    expect(dictation.state).toMatchObject({
+      status: "idle",
+      error: "Allow microphone access to call a bot.",
+      microphoneDenied: true,
+    });
+  });
+
   it("stops tracks if hold-to-talk is cancelled while the mic prompt is open", async () => {
     const track = { stop: vi.fn() };
     const grant = deferred<{ getTracks: () => Array<{ stop: () => void }> }>();
@@ -574,10 +598,12 @@ describe("Dictation recorder fallback", () => {
       undefined,
       1_200,
     ],
-    ["call while the bot is speaking", "Chrome", undefined, true, "call-1", 640],
+    ["call reusing mic until permission is revoked", "Chrome", undefined, true, "revoked", 640],
+    ["call reusing mic until cancelled", "Chrome", undefined, true, "cancelled", 640],
+    ["call reusing mic until replaced", "Chrome", undefined, true, "replaced", 640],
   ] as const)("ends recording after silence: %s", async (_, userAgent, ms, auto, id, gap) => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const level = { current: 0.6 };
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const level = { current: id ? 0 : 0.6 };
     class FakeAnalyser {
       fftSize = 2048;
       getByteTimeDomainData(data: Uint8Array) {
@@ -606,12 +632,12 @@ describe("Dictation recorder fallback", () => {
       vi.stubGlobal("window", { webkitSpeechRecognition: recognition });
       expect(webSpeechAvailable()).toBe(true);
     }
-    const track = { stop: vi.fn() };
+    const track = Object.assign(new EventTarget(), { readyState: "live", stop: vi.fn() });
+    const getUserMedia = vi.fn().mockResolvedValueOnce({ getTracks: () => [track] });
+    getUserMedia.mockRejectedValue(new DOMException("Permission denied", "NotAllowedError"));
     vi.stubGlobal("navigator", {
       userAgent,
-      mediaDevices: {
-        getUserMedia: vi.fn(async () => ({ getTracks: () => [track] })),
-      },
+      mediaDevices: { getUserMedia },
       language: "en-US",
     });
     const spoken = auto ? "Olá! How are you?" : "hello";
@@ -640,15 +666,27 @@ describe("Dictation recorder fallback", () => {
 
     const dictation = new Dictation();
     let replyPlaying = Boolean(id);
-    await dictation.listen({
-      mode: "endpoint",
+    const options = {
+      mode: "endpoint" as const,
       callId: id,
       transcribe: auto ? undefined : true,
       autoLanguage: auto,
       endpointMs: ms,
       replyPlaying: () => replyPlaying,
       onFinal,
-    });
+    };
+    await dictation.listen(options);
+    if (id) {
+      await vi.advanceTimersByTimeAsync(MAX_ENDPOINT_RECORDING_MS);
+      expect(onFinal).toHaveBeenCalledExactlyOnceWith("");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(track.stop).not.toHaveBeenCalled();
+      onFinal.mockClear();
+      stopped.mockClear();
+      level.current = 0.6;
+      await dictation.listen(options);
+      expect(getUserMedia).toHaveBeenCalledOnce();
+    }
     expect(recognition).not.toHaveBeenCalled();
     expect(dictation.state.status).toBe("listening");
     await vi.advanceTimersByTimeAsync(80);
@@ -662,6 +700,24 @@ describe("Dictation recorder fallback", () => {
     const expected = id ? [spoken, true] : [spoken];
     await vi.waitFor(() => expect(onFinal).toHaveBeenCalledExactlyOnceWith(...expected));
     expect(stopped).toHaveBeenCalledOnce();
+    if (id) {
+      expect(track.stop).not.toHaveBeenCalled();
+      await dictation.listen(options);
+      expect(dictation.recording).toBe(true);
+      expect(getUserMedia).toHaveBeenCalledOnce();
+      if (id === "revoked") {
+        track.dispatchEvent(new Event("ended"));
+        expect(dictation.state.error).toBe("Microphone failed");
+      } else if (id === "replaced") {
+        await dictation.listen({ ...options, callId: "another-call" });
+        expect(getUserMedia).toHaveBeenCalledTimes(2);
+        expect(dictation.state.microphoneDenied).toBe(true);
+      } else {
+        dictation.stop("cancel");
+        expect(dictation.state.error).toBeUndefined();
+      }
+      expect(dictation.recording).toBe(false);
+    }
     expect(track.stop).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
       "/api/voice/transcribe",
@@ -2337,7 +2393,10 @@ describe("Dictation web speech", () => {
     const dictation = new Dictation();
     await dictation.listen({ mode: "hold", transcribe: true, onFinal: () => undefined });
     instances[0]?.onerror?.({ error: "not-allowed" });
-    expect(dictation.state.error).toBe("Dictation failed: not-allowed");
+    expect(dictation.state).toMatchObject({
+      error: "Allow microphone access to dictate.",
+      microphoneDenied: true,
+    });
     expect(started).not.toHaveBeenCalled();
 
     const offline = new Dictation();

@@ -13,7 +13,14 @@ import { deferred } from "@rakazo/core/test-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recheckSessionOnUnauthorized, rpc } from "../query/rpc.js";
 import { pickUp } from "./call-pickup.js";
-import { ECHO_GUARD_MS, endCall, getSnapshot, startCall, toggleMute } from "./call-session";
+import {
+  ECHO_GUARD_MS,
+  endCall,
+  getSnapshot,
+  retryCallMicrophone,
+  startCall,
+  toggleMute,
+} from "./call-session";
 import { createCallStreamingMic } from "./call-streaming-mic.js";
 import { dictation } from "./dictation.js";
 import { speaker } from "./tts.js";
@@ -114,6 +121,21 @@ describe("call session", () => {
       muted: false,
     });
     expect(listen).toHaveBeenCalledWith(expect.objectContaining({ transcribe: true }));
+  });
+
+  it("waits for mic permission retry and drops the denial when audio is recognized", async () => {
+    await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
+    const listener = vi.mocked(dictation.subscribe).mock.calls.at(-1)?.[0];
+    listener?.({ status: "idle", transcript: "", error: "Mic denied", microphoneDenied: true });
+    expect(getSnapshot()?.microphoneDenied).toBe(true);
+
+    vi.mocked(speaker.subscribe).mock.calls.at(-1)?.[0]({ status: "speaking" });
+    expect(listen).toHaveBeenCalledOnce();
+
+    retryCallMicrophone();
+    expect(listen).toHaveBeenCalledTimes(2);
+    listener?.({ status: "listening", transcript: "Hello" });
+    expect(getSnapshot()?.microphoneDenied).toBeUndefined();
   });
 
   it("shows provisional words alongside bot audio and sends only the final live result", async () => {

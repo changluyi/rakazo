@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CallState } from "../../lib/calls/call-session";
-import { endCall } from "../../lib/calls/call-session";
+import { endCall, retryCallMicrophone } from "../../lib/calls/call-session";
 import { CallCard } from "./CallCard";
 
 vi.mock("@lingui/react/macro", () => ({
@@ -24,6 +24,7 @@ vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn(), useParams: () =
 let session: CallState | null = null;
 vi.mock("../../lib/calls/call-session", () => ({
   endCall: vi.fn(),
+  retryCallMicrophone: vi.fn(),
   setCallMinimized: vi.fn(),
   toggleMute: vi.fn(),
   toggleTranscript: vi.fn(),
@@ -137,6 +138,22 @@ it("announces Calling without showing a clock before connection", () => {
   render({ phase: "ringing", connectedAt: null });
   expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Calling…");
   expect(container.textContent).not.toMatch(/\d{2}:\d{2}/);
+});
+
+it("shows how to recover from a denied microphone and lets the mic control retry", () => {
+  viewport(375);
+  render({ microphoneDenied: true, caption: "Permission denied" });
+  const call = document.querySelector('[data-testid="call-view"]');
+  expect(call?.querySelector('[aria-live="polite"]')?.textContent).toBe("Microphone failed");
+  expect(call?.textContent).not.toContain("Permission denied");
+  const retry = call?.querySelector<HTMLButtonElement>('[aria-label="Retry"]');
+  const hint = document.getElementById(retry?.getAttribute("aria-describedby") ?? "");
+  expect(hint?.textContent).toBe("Allow microphone access to call a bot.");
+  expect(retry?.hasAttribute("aria-pressed")).toBe(false);
+
+  act(() => retry?.click());
+
+  expect(retryCallMicrophone).toHaveBeenCalledOnce();
 });
 
 it("shows both live captions with the transcript collapsed", () => {

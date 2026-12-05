@@ -21,9 +21,12 @@ export type DictationSnapshot = {
   status: "idle" | "listening" | "transcribing";
   transcript: string;
   error?: string;
+  microphoneDenied?: true;
 };
 
 type FinalTranscript = (text: string, capturedOverReply?: true) => void;
+
+type CallInput = { callId: string; stream: MediaStream; ended: () => void };
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
@@ -226,6 +229,7 @@ export class Dictation {
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private requestCallId: string | undefined;
+  private callInput: CallInput | undefined;
   private transcribeAbort: AbortController | null = null;
   private audioContext: AudioContext | null = null;
   private vadTimer: ReturnType<typeof setInterval> | undefined;
@@ -263,6 +267,10 @@ export class Dictation {
   }
 
   stop(reason: "submit" | "cancel" | "replace" = "cancel") {
+    this.resetTurn(reason);
+  }
+
+  private resetTurn(reason: "submit" | "cancel" | "replace", keepInputFor?: string) {
     this.token += 1;
     this.transcribeAbort?.abort();
     this.transcribeAbort = null;
@@ -293,6 +301,7 @@ export class Dictation {
         // already stopped
       }
     }
+    if (this.callInput?.callId !== keepInputFor) this.releaseCallInput();
     this.chunks = [];
     this.speechSamples = 0;
     this.heardSpeech = false;
@@ -304,6 +313,24 @@ export class Dictation {
     if (this.snapshot.status !== "idle" || this.snapshot.error) this.set(IDLE);
   }
 
+  private retainCallInput(callId: string, stream: MediaStream) {
+    const ended = () => {
+      if (this.callInput?.stream === stream) this.failCapture(this.token);
+    };
+    this.callInput = { callId, stream, ended };
+    for (const track of stream.getTracks()) track.addEventListener("ended", ended);
+  }
+
+  private releaseCallInput() {
+    const input = this.callInput;
+    if (!input) return;
+    this.callInput = undefined;
+    for (const track of input.stream.getTracks()) {
+      track.removeEventListener("ended", input.ended);
+      track.stop();
+    }
+  }
+
   async listen(opts: {
     mode: DictationMode;
     callId?: string;
@@ -313,11 +340,12 @@ export class Dictation {
     replyPlaying?: () => boolean;
     onFinal: FinalTranscript;
   }): Promise<void> {
-    this.stop("replace");
+    this.resetTurn("replace", opts.mode === "endpoint" ? opts.callId : undefined);
     this.requestCallId = opts.callId;
     const mine = this.token;
     const spaceId = selectedSpaceId();
     if (opts.autoLanguage && opts.transcribe === false) {
+      this.releaseCallInput();
       this.set({
         ...IDLE,
         error: t`Connect a voice provider that transcribes, or turn off automatic language detection in Voice settings.`,
@@ -332,7 +360,7 @@ export class Dictation {
     // Desktop system speech is a fallback for an unconfigured transcription provider.
     // An unknown capability is not a refusal: a device whose browser cannot hold the
     // microphone open goes to the server even before the voice status has loaded.
-    if (opts.autoLanguage || usesServerDictation(opts.transcribe)) {
+    if (this.callInput || opts.autoLanguage || usesServerDictation(opts.transcribe)) {
       await this.listenRecorder(
         mine,
         opts.mode,
@@ -412,6 +440,10 @@ export class Dictation {
       }
       live = false;
       const code = event.error;
+      if (code === "not-allowed" && !desktopBridge()?.speech) {
+        this.failCapture(mine, true);
+        return;
+      }
       this.set({
         ...IDLE,
         error:
@@ -521,22 +553,32 @@ export class Dictation {
     spaceId: string | null,
     autoLanguage = false,
   ) {
-    const silenceMs = this.requestCallId
-      ? Math.min(endpointMs, CALL_RECORDING_SILENCE_MS)
-      : endpointMs;
+    const callId = mode === "endpoint" ? this.requestCallId : undefined;
+    const silenceMs = callId ? Math.min(endpointMs, CALL_RECORDING_SILENCE_MS) : endpointMs;
+    const previous = this.callInput?.stream;
+    if (previous && !previous.getTracks().some((track) => track.readyState === "live")) {
+      this.releaseCallInput();
+    }
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
+      stream =
+        this.callInput?.stream ??
+        (await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+        }));
     } catch (error) {
-      this.failListening(mine, errorText(error, t`Microphone failed`));
+      if (error instanceof DOMException && error.name === "NotAllowedError") {
+        this.failCapture(mine, true);
+      } else {
+        this.failListening(mine, errorText(error, t`Microphone failed`));
+      }
       return;
     }
     if (this.token !== mine) {
       for (const track of stream.getTracks()) track.stop();
       return;
     }
+    if (callId && !this.callInput) this.retainCallInput(callId, stream);
     // Prior text may end the turn on a quiet gap. It is not energy in this recording:
     // a silent fallback must not be uploaded on top of the Web Speech prefix.
     const keptSpeech = this.snapshot.transcript.trim().length > 0;
@@ -546,7 +588,7 @@ export class Dictation {
     const endpoint = mode === "endpoint";
     const monitoring = this.monitorInput(stream, mine, endpoint ? silenceMs : undefined);
     if (endpoint && !monitoring) {
-      for (const track of stream.getTracks()) track.stop();
+      if (!callId) for (const track of stream.getTracks()) track.stop();
       this.failListening(
         mine,
         t`This browser can't detect when you stop talking. Use Chrome, the desktop app, or hold-to-talk in the composer.`,
@@ -564,11 +606,12 @@ export class Dictation {
       };
       media.onstop = () => {
         if (this.token === mine) this.sampleInput?.();
-        for (const track of stream.getTracks()) track.stop();
+        if (!callId) for (const track of stream.getTracks()) track.stop();
         if (this.token !== mine) return;
         this.stopVad();
         void this.transcribeChunks(mine, spaceId, autoLanguage);
       };
+      if (callId) media.onerror = () => this.failCapture(mine);
       media.start(mode === "endpoint" ? 250 : undefined);
       this.set({ ...this.snapshot });
     } catch (error) {
@@ -576,7 +619,7 @@ export class Dictation {
         media.ondataavailable = null;
         media.onstop = null;
       }
-      for (const track of stream.getTracks()) track.stop();
+      if (!callId) for (const track of stream.getTracks()) track.stop();
       if (this.media === media) this.media = null;
       if (this.token !== mine) return;
       this.stopVad();
@@ -679,7 +722,7 @@ export class Dictation {
         this.finish(prefix, mine);
         return;
       }
-      this.set({ ...IDLE, error: t`Didn't catch that.` });
+      this.failListening(mine, t`Didn't catch that.`);
       return;
     }
     const blob = new Blob(this.chunks, { type: this.chunks[0]?.type || "audio/webm" });
@@ -759,6 +802,7 @@ export class Dictation {
 
   private failListening(mine: number, message: string, showError = false) {
     if (this.token !== mine) return;
+    this.releaseCallInput();
     const prefix = normalizedTranscript(this.snapshot.transcript);
     if (prefix) {
       this.finish(prefix, mine, showError ? message : undefined);
@@ -767,13 +811,24 @@ export class Dictation {
     this.set({ ...IDLE, error: message });
   }
 
+  private failCapture(mine: number, denied = false) {
+    if (this.token !== mine) return;
+    const error = denied
+      ? this.requestCallId
+        ? t`Allow microphone access to call a bot.`
+        : t`Allow microphone access to dictate.`
+      : t`Microphone failed`;
+    this.stop("cancel");
+    this.set({ ...IDLE, error, ...(denied ? { microphoneDenied: true } : {}) });
+  }
+
   private finish(text: string, mine: number, error?: string) {
     if (this.token !== mine) return;
     const trimmed = text.trim();
     const onFinal = this.onFinal;
     const mode = this.mode;
     const capturedOverReply = this.capturedOverReply;
-    this.stop("submit");
+    this.resetTurn("submit", error ? undefined : this.requestCallId);
     if (error) this.set({ ...IDLE, error });
     if (trimmed) {
       if (capturedOverReply) onFinal?.(trimmed, true);

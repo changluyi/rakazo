@@ -7,38 +7,17 @@ const TONE_GAIN = 0.08;
 /** Even an instant pickup rings once, so the call reads as a call and not a glitch. */
 const MIN_RING_MS = TONE_START_MS + TONE_MS;
 
-/**
- * Rings until the call can talk: at least one tone, and until the browser has
- * granted the microphone, so its permission prompt shows during the ringing
- * instead of interrupting the first turn. A refused or missing microphone still
- * picks up; listening reports the error on the card.
- */
+/** Ring once on outgoing calls. The recognizer opens the microphone when it starts listening. */
 export async function pickUp(signal: AbortSignal, options: { ring?: boolean } = {}): Promise<void> {
-  if (signal.aborted) return;
-  // An incoming call the user just answered has nothing to ring for: only the microphone.
-  if (options.ring === false) {
-    await microphoneReady();
-    return;
-  }
+  if (signal.aborted || options.ring === false) return;
   const tone = startRingback();
   signal.addEventListener("abort", tone.stop, { once: true });
   if (signal.aborted) tone.stop();
   try {
-    await Promise.all([delay(MIN_RING_MS, signal), microphoneReady()]);
+    await delay(MIN_RING_MS, signal);
   } finally {
     signal.removeEventListener("abort", tone.stop);
     tone.stop();
-  }
-}
-
-async function microphoneReady(): Promise<void> {
-  const media = globalThis.navigator?.mediaDevices;
-  if (!media?.getUserMedia) return;
-  try {
-    const stream = await media.getUserMedia({ audio: true });
-    for (const track of stream.getTracks()) track.stop();
-  } catch {
-    // Listening asks again and surfaces the failure.
   }
 }
 

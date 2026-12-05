@@ -55,6 +55,7 @@ export interface CallState {
   connectedAt: number | null;
   phase: CallPhase;
   muted: boolean;
+  microphoneDenied?: true;
   /** The call window is tucked away; the call keeps running. */
   minimized: boolean;
   transcriptOpen: boolean;
@@ -245,12 +246,18 @@ export function startCall(call: {
   unsubDictation = dictation.subscribe((heard) => {
     if (!state || streamingMic?.active) return;
     if (heard.status === "listening") {
-      set({ heard: pendingCallSecretAsk(thread) ? "" : heard.transcript });
+      set({
+        heard: pendingCallSecretAsk(thread) ? "" : heard.transcript,
+        ...(state.microphoneDenied && (dictation.recording || heard.transcript)
+          ? { microphoneDenied: undefined }
+          : {}),
+      });
       watchInterim(heard.transcript);
     } else interim.clear();
     if (heard.error) {
       if (heard.status === "idle") micOpen = false;
-      set({ caption: heard.error });
+      if (heard.microphoneDenied) set({ microphoneDenied: true, heard: "" });
+      else set({ microphoneDenied: undefined, caption: heard.error });
     }
   });
   watchThread(call.botId);
@@ -455,6 +462,10 @@ export function toggleMute(): void {
     void openMic();
 }
 
+export function retryCallMicrophone(): void {
+  if (state?.microphoneDenied) void openMic(true);
+}
+
 export function toggleTranscript(): void {
   if (!state) return;
   set({ transcriptOpen: !state.transcriptOpen });
@@ -532,7 +543,7 @@ function watchThread(botId: string) {
       if (botEndedCall) return;
       hangUpAfterReply = true;
       botEndedCall = true;
-      streamingMic?.pause();
+      pauseMic();
       if (hangUpTimer) clearTimeout(hangUpTimer);
       hangUpTimer = setTimeout(endCall, CALL_FAREWELL_TIMEOUT_MS);
       speakFarewell(event.payload);
@@ -623,8 +634,9 @@ async function listen() {
 }
 
 /** Starts dictation unless it is already running, muted, or waiting on a typed secret. */
-async function openMic() {
-  if (!canCaptureMic(state) || micOpen || pendingTranscript || streamingMic?.begin()) return;
+async function openMic(retryDenied = false) {
+  if (!canCaptureMic(state) || micOpen || pendingTranscript) return;
+  if ((state.microphoneDenied && !retryDenied) || streamingMic?.begin()) return;
   micOpen = true;
   try {
     await dictation.listen({
@@ -718,11 +730,11 @@ async function handleTranscript(
     sealStream();
     set({ phase: "thinking", caption: "" });
   }
-  if (!streaming) dictation.stop("submit");
   // The caller's turn: a reply said as it was written ended with it.
   streamRunId = null;
   const turn = callTurn(thread, text);
   if (turn.kind === "enter_code") {
+    pauseMic();
     set({ heard: "", caption: t`Hang up, then enter the code on screen.` });
     return;
   }
@@ -738,8 +750,10 @@ async function handleTranscript(
     spokenMessageIds.add(turn.messageId);
     approvalRunId = turn.runId;
     awaitingReply = true;
-    if (closing) hangUpAfterReply = true;
-    if (closing) streamingMic?.pause();
+    if (closing) {
+      hangUpAfterReply = true;
+      pauseMic();
+    }
     set({ heard: "", caption: t`Approve or deny it on screen.` });
     void listen();
     return;
@@ -754,7 +768,7 @@ async function handleTranscript(
   });
   if (closing) {
     hangUpAfterReply = true;
-    streamingMic?.pause();
+    pauseMic();
     // A second goodbye replaces this timer. Clear the previous one or it can
     // end the next call after this one has already hung up.
     if (hangUpTimer) clearTimeout(hangUpTimer);

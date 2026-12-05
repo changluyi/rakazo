@@ -3,10 +3,12 @@ import { useNow } from "@rakazo/chat-ui/hooks";
 import { liveCallCaptions } from "@rakazo/core";
 import { BotAvatar, Button, cn, defaultBotAvatarValue } from "@rakazo/ui-web";
 import { Captions, ChevronDown, Mic, MicOff, PhoneOff, Settings } from "lucide-react";
+import { useId } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import type { CallState } from "../../lib/calls/call-session";
 import {
   endCall,
+  retryCallMicrophone,
   setCallMinimized,
   toggleMute,
   toggleTranscript,
@@ -34,6 +36,7 @@ function useCallElapsed(call: CallState | null): number {
 export function CallCard({ onSettings }: { onSettings: () => void }) {
   const { t } = useLingui();
   const call = useCallSession();
+  const microphoneHelpId = useId();
   const elapsed = useCallElapsed(call);
   const navigate = useNavigate();
   const { botId } = useParams();
@@ -51,11 +54,15 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
   const ringing = call.phase === "ringing";
   const recentExchanges = call.transcriptOpen ? call.exchanges.slice(-TRANSCRIPT_LINES) : [];
   const { caption, heard } = liveCallCaptions(call, recentExchanges.at(-1));
-  const activity =
-    call.phase === "speaking"
-      ? t`Speaking`
-      : call.phase === "thinking"
-        ? t`Thinking`
+  const isSpeaking = call.phase === "speaking";
+  const microphoneDenied = call.microphoneDenied;
+  const visibleCaption = microphoneDenied && !isSpeaking ? "" : caption;
+  const activity = isSpeaking
+    ? t`Speaking`
+    : call.phase === "thinking"
+      ? t`Thinking`
+      : microphoneDenied
+        ? t`Microphone failed`
         : call.muted
           ? t`Muted`
           : t`Listening`;
@@ -131,7 +138,7 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
             <span aria-live="polite">{ringing ? t`Calling…` : activity}</span>
           </span>
         </div>
-        {!ringing ? (
+        {!ringing && (!microphoneDenied || isSpeaking) ? (
           <div className="flex h-7 items-center gap-[4px]" aria-hidden="true">
             {BARS.map((height, index) => (
               <span
@@ -153,7 +160,7 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
         ) : null}
       </div>
 
-      {call.transcriptOpen || caption || heard ? (
+      {call.transcriptOpen || visibleCaption || heard || microphoneDenied ? (
         <div
           className={cn(
             "mb-4 flex flex-col gap-1.5 text-body",
@@ -172,7 +179,7 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
               {exchange.text}
             </p>
           ))}
-          {caption ? (
+          {visibleCaption ? (
             <p
               className={cn(
                 "wrap-anywhere text-foreground",
@@ -180,12 +187,17 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
               )}
               dir="auto"
             >
-              {caption}
+              {visibleCaption}
             </p>
           ) : null}
           {heard ? (
             <p className="line-clamp-2 wrap-anywhere text-muted-foreground" dir="auto">
               {heard}
+            </p>
+          ) : null}
+          {microphoneDenied ? (
+            <p id={microphoneHelpId} className="text-muted-foreground">
+              {t`Allow microphone access to call a bot.`}
             </p>
           ) : null}
         </div>
@@ -196,11 +208,16 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
           variant={call.muted ? "default" : "secondary"}
           size="icon-lg"
           className="size-14 rounded-full md:size-12"
-          aria-label={call.muted ? t`Unmute` : t`Mute`}
-          aria-pressed={call.muted}
-          onClick={toggleMute}
+          aria-label={microphoneDenied ? t`Retry` : call.muted ? t`Unmute` : t`Mute`}
+          aria-describedby={microphoneDenied ? microphoneHelpId : undefined}
+          aria-pressed={microphoneDenied ? undefined : call.muted}
+          onClick={microphoneDenied ? retryCallMicrophone : toggleMute}
         >
-          {call.muted ? <MicOff className="size-5" /> : <Mic className="size-5" />}
+          {call.muted || microphoneDenied ? (
+            <MicOff className="size-5" />
+          ) : (
+            <Mic className="size-5" />
+          )}
         </Button>
         <Button
           variant="destructive"

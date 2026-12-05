@@ -1,4 +1,3 @@
-import { deferred } from "@rakazo/core/test-async";
 import { afterEach, expect, it, vi } from "vitest";
 import { pickUp } from "./call-pickup.js";
 
@@ -7,11 +6,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("picks up after one ring tone when the microphone is ready", async () => {
+it("picks up after one ring tone, leaving microphone access to the recognizer", async () => {
   vi.useFakeTimers();
-  const stopTrack = vi.fn();
+  const getUserMedia = vi.fn();
   vi.stubGlobal("navigator", {
-    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: stopTrack }] }) },
+    mediaDevices: { getUserMedia },
   });
   const pickedUp = vi.fn();
   const pending = pickUp(new AbortController().signal).then(pickedUp);
@@ -21,9 +20,10 @@ it("picks up after one ring tone when the microphone is ready", async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(pickedUp).toHaveBeenCalledOnce();
   await pending;
+  expect(getUserMedia).not.toHaveBeenCalled();
 });
 
-it("stops ringing immediately on abort and releases a late microphone grant", async () => {
+it("stops ringing immediately on abort", async () => {
   vi.useFakeTimers();
   const stopTone = vi.fn();
   const close = vi.fn(async () => undefined);
@@ -41,19 +41,10 @@ it("stops ringing immediately on abort and releases a late microphone grant", as
       close = close;
     },
   );
-  const grant = deferred<MediaStream>();
-  vi.stubGlobal("navigator", {
-    mediaDevices: {
-      getUserMedia: () => grant.promise,
-    },
-  });
   const controller = new AbortController();
   const pending = pickUp(controller.signal);
   controller.abort();
   expect(stopTone).toHaveBeenCalledOnce();
-  const stopTrack = vi.fn();
-  grant.resolve({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream);
   await pending;
-  expect(stopTrack).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
 });
