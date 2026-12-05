@@ -569,10 +569,12 @@ export function VoiceSettingsOverlay({
     setError(null);
     markPending("test");
     try {
-      await speaker.speak(t`Hi, this is how I'll sound when I read replies out loud.`, {
+      const playback = speaker.speak(t`Hi, this is how I'll sound when I read replies out loud.`, {
         spaceId,
         scope,
       });
+      speaker.unlock();
+      await playback;
       if (speaker.state.error) {
         setError(speaker.state.error);
         return;

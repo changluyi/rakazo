@@ -42,8 +42,8 @@ const IDLE: SpeechSnapshot = { status: "idle" };
 export function voiceNotReadyText(): string {
   return t`Add a voice provider key and pick a voice in Voice settings.`;
 }
-const SILENT_CLIP =
-  "data:audio/wav;base64,UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const SILENT_WAV =
+  "UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 type PlaybackEnd = "ended" | "stopped" | "blocked" | "failed";
 
@@ -105,8 +105,12 @@ export class Speaker {
 
   unlock() {
     if (this.settlePlayback) return;
+    this.teardownAudio();
+    // The app's media policy allows blob URLs, including this silent playback primer.
+    const bytes = Uint8Array.from(atob(SILENT_WAV), (character) => character.charCodeAt(0));
+    this.objectUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
     const audio = this.element();
-    audio.src = SILENT_CLIP;
+    audio.src = this.objectUrl;
     void audio.play().catch(() => undefined);
   }
 

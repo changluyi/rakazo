@@ -31,11 +31,12 @@ const models = vi.hoisted(() => ({
   list: vi.fn(),
 }));
 
-const { speak, activeCall } = vi.hoisted(() => ({
+const { speak, unlock, activeCall } = vi.hoisted(() => ({
   speak: vi.fn(async () => undefined),
+  unlock: vi.fn(),
   activeCall: { current: null as { phase: string } | null },
 }));
-vi.mock("../../lib/calls/tts.js", () => ({ speaker: { speak, state: {} } }));
+vi.mock("../../lib/calls/tts.js", () => ({ speaker: { speak, unlock, state: {} } }));
 vi.mock("../../lib/calls/call-session", () => ({ useCallSession: () => activeCall.current }));
 vi.mock("../../lib/query/rpc", () => ({
   rpc: { voice, models },
@@ -723,9 +724,12 @@ it("follows the voice a reconnect saves when the voice field was edited and reve
   }
 });
 
-it.each([null, "space-edited"])("plays a sample for the bound space %s", async (spaceId) => {
+it.each([null, "space-edited"])("unlocks sample playback for space %s", async (spaceId) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   speak.mockClear();
+  unlock.mockClear();
+  const playback = deferred<undefined>();
+  speak.mockReturnValueOnce(playback.promise);
   voice.catalog.mockResolvedValue([
     { id: "fish-audio", name: "Fish Audio", description: "", transcribe: true },
   ]);
@@ -744,17 +748,18 @@ it.each([null, "space-edited"])("plays a sample for the bound space %s", async (
         ),
       );
     });
-    await act(async () => {
+    act(() => {
       [...container.querySelectorAll("button")]
         .find((button) => button.getAttribute("aria-label") === "Hear a sample")
         ?.click();
     });
-    await vi.waitFor(() =>
-      expect(speak).toHaveBeenCalledWith(
-        "Hi, this is how I'll sound when I read replies out loud.",
-        { spaceId, scope: "account" },
-      ),
-    );
+    expect(speak).toHaveBeenCalledWith("Hi, this is how I'll sound when I read replies out loud.", {
+      spaceId,
+      scope: "account",
+    });
+    expect(unlock).toHaveBeenCalledOnce();
+    expect(speak.mock.invocationCallOrder[0]).toBeLessThan(unlock.mock.invocationCallOrder[0] ?? 0);
+    await act(async () => playback.resolve(undefined));
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -765,6 +770,7 @@ it.each([null, "space-edited"])("plays a sample for the bound space %s", async (
 it("does not play a sample during a call", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   speak.mockClear();
+  unlock.mockClear();
   activeCall.current = { phase: "speaking" };
   voice.catalog.mockResolvedValue([
     { id: "fish-audio", name: "Fish Audio", description: "", transcribe: true },
@@ -788,6 +794,7 @@ it("does not play a sample during a call", async () => {
     expect(sample.disabled).toBe(true);
     await act(async () => sample.click());
     expect(speak).not.toHaveBeenCalled();
+    expect(unlock).not.toHaveBeenCalled();
   } finally {
     activeCall.current = null;
     await act(async () => root.unmount());

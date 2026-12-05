@@ -59,7 +59,9 @@ function stubAudio(play: (audio: { onended: (() => void) | null }) => Promise<vo
       async () => new Response(new Blob(["audio"]), { headers: { "content-type": "audio/mpeg" } }),
     ),
   );
-  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:voice");
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) =>
+    blob instanceof Blob && blob.type === "audio/wav" ? "blob:primer" : "blob:voice",
+  );
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
   return elements;
 }
@@ -205,8 +207,9 @@ describe("Speaker", () => {
   it("plays every clip through the element a tap unlocked", async () => {
     const played: string[] = [];
     const elements = stubAudio((audio) => {
-      played.push((audio as unknown as { src: string }).src);
-      if (!(audio as unknown as { src: string }).src.startsWith("data:")) {
+      const src = (audio as unknown as { src: string }).src;
+      played.push(src);
+      if (src === "blob:voice") {
         queueMicrotask(() => audio.onended?.());
       }
       return Promise.resolve();
@@ -221,7 +224,8 @@ describe("Speaker", () => {
     await expect(speaker.speak("Hello. Again.")).resolves.toBeUndefined();
 
     expect(elements).toHaveLength(1);
-    expect(played).toEqual([expect.stringMatching(/^data:audio\/wav/), "blob:voice", "blob:voice"]);
+    expect(played).toEqual(["blob:primer", "blob:voice", "blob:voice"]);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:primer");
     expect(speaker.state).toEqual({ status: "idle" });
   });
 
@@ -340,12 +344,12 @@ describe("Speaker", () => {
     const pending = speaker.speak("Hello.");
     expect(speaker.state.status).toBe("preparing");
     speaker.unlock();
-    expect(played).toEqual([expect.stringMatching(/^data:audio\/wav/)]);
+    expect(played).toEqual(["blob:primer"]);
 
     prepared.resolve(["Hello."]);
     await vi.waitFor(() => expect(speaker.state.status).toBe("speaking"));
     speaker.unlock();
-    expect(played).toEqual([expect.stringMatching(/^data:audio\/wav/), "blob:voice"]);
+    expect(played).toEqual(["blob:primer", "blob:voice"]);
 
     speaker.stop();
     await pending;
