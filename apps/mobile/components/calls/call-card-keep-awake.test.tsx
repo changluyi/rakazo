@@ -272,6 +272,28 @@ describe("CallCard background lifetime", () => {
     expect(activeTags.has("rakazo-call")).toBe(true);
   });
 
+  it("shows partial recognition with the transcript collapsed", async () => {
+    const dictate = vi.fn<CallDeps["dictate"]>(async () => true);
+    act(() => root.render(<CallCard />));
+    await act(async () => {
+      startCall(
+        { botId: "bot-1", botName: "Ada" },
+        {
+          ...deps,
+          dictate,
+          watch: (botId, _reply, _ended, onThread) => {
+            onThread({ botId, threadId: "thread-1", olderCursor: null, run: null, messages: [] });
+            return vi.fn();
+          },
+        },
+      );
+    });
+    expect(dictate).toHaveBeenCalledOnce();
+    act(() => dictate.mock.calls[0]?.[0].onInterim("Could you check"));
+
+    expect(container.textContent).toContain("Could you check");
+  });
+
   it("shows the signed-in account's initial after a session change", async () => {
     const me = vi.mocked(rpc);
     me.mockResolvedValueOnce({ name: "Alicja" } as never);

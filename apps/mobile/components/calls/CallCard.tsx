@@ -1,6 +1,6 @@
 import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
-import { accountDisplay } from "@rakazo/core";
+import { accountDisplay, liveCallCaptions } from "@rakazo/core";
 import { typeScale } from "@rakazo/ui-tokens";
 import { useQuery } from "@tanstack/react-query";
 import { AudioModule } from "expo-audio";
@@ -106,7 +106,8 @@ export function CallCard() {
   }, [call?.botId, call?.botName, call?.phase]);
 
   if (!call) return null;
-  const recentExchanges = call.exchanges.slice(-TRANSCRIPT_LINES);
+  const recentExchanges = call.transcriptOpen ? call.exchanges.slice(-TRANSCRIPT_LINES) : [];
+  const { caption, heard } = liveCallCaptions(call, recentExchanges.at(-1));
   return (
     <GlassSurface
       shape="roundedRectangle"
@@ -182,9 +183,15 @@ export function CallCard() {
           onPress={hangUp}
         />
       </View>
-      {call.transcriptOpen ? (
-        <View style={[styles.transcript, { borderTopColor: tokens.border }]}>
-          {Array.from({ length: TRANSCRIPT_LINES }, (_, index) => {
+      {call.transcriptOpen || caption || heard ? (
+        <View
+          style={[
+            styles.captions,
+            call.transcriptOpen && styles.transcript,
+            call.transcriptOpen && { borderTopColor: tokens.border },
+          ]}
+        >
+          {Array.from({ length: call.transcriptOpen ? TRANSCRIPT_LINES : 0 }, (_, index) => {
             const exchange = recentExchanges[index];
             return (
               <Text
@@ -199,14 +206,20 @@ export function CallCard() {
               </Text>
             );
           })}
-          <Text numberOfLines={1} style={[styles.line, { color: tokens.mutedForeground }]}>
-            {call.caption || call.heard || " "}
-          </Text>
+          {caption || (call.transcriptOpen && !heard) ? (
+            <Text
+              numberOfLines={call.phase === "speaking" ? 2 : undefined}
+              style={[styles.line, { color: tokens.foreground }]}
+            >
+              {caption || " "}
+            </Text>
+          ) : null}
+          {heard ? (
+            <Text numberOfLines={2} style={[styles.line, { color: tokens.mutedForeground }]}>
+              {heard}
+            </Text>
+          ) : null}
         </View>
-      ) : call.phase === "listening" && call.caption ? (
-        <Text style={[styles.line, { color: tokens.mutedForeground, marginTop: 12 }]}>
-          {call.caption}
-        </Text>
       ) : null}
     </GlassSurface>
   );
@@ -329,6 +342,7 @@ const styles = StyleSheet.create({
   initialText: { fontSize: 13, fontWeight: "600" },
   actions: { flexDirection: "row", justifyContent: "center", gap: 12, marginTop: 12 },
   buttonFallback: { borderWidth: StyleSheet.hairlineWidth },
-  transcript: { marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, gap: 5 },
+  captions: { marginTop: 12, gap: 5 },
+  transcript: { paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
   line: { ...typeScale.secondary, writingDirection: "auto" },
 });

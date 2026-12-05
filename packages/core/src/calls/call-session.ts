@@ -6,6 +6,28 @@ import { spokenDecision } from "./speech-text.js";
 /** One line of a call's transcript. */
 export type CallExchange = { role: "user" | "bot"; text: string };
 
+/** The live lines still needed beside the transcript history, if that history is visible. */
+export function liveCallCaptions(
+  call: { phase: string; caption: string; heard: string },
+  lastVisibleExchange: CallExchange | undefined,
+) {
+  const { phase, caption, heard } = call;
+  return {
+    caption:
+      phase === "speaking" &&
+      lastVisibleExchange?.role === "bot" &&
+      lastVisibleExchange.text === caption
+        ? ""
+        : caption,
+    heard:
+      phase === "thinking" &&
+      lastVisibleExchange?.role === "user" &&
+      lastVisibleExchange.text === heard
+        ? ""
+        : heard,
+  };
+}
+
 /**
  * The transcript with what the bot just said: a new line, or, while it says a reply as the run
  * writes it, more of the line it is still saying.

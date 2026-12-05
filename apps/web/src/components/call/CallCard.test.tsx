@@ -139,6 +139,46 @@ it("announces Calling without showing a clock before connection", () => {
   expect(container.textContent).not.toMatch(/\d{2}:\d{2}/);
 });
 
+it("shows both live captions with the transcript collapsed", () => {
+  viewport(1024);
+  render({
+    phase: "speaking",
+    caption: "Here is my answer.",
+    heard: "One more thing",
+    exchanges: [{ role: "user", text: "Earlier question" }],
+  });
+
+  expect(container.textContent).toContain("Here is my answer.");
+  expect(container.textContent).toContain("One more thing");
+  expect(container.textContent).not.toContain("Earlier question");
+});
+
+it("shows the confirmed user caption only once in expanded history", () => {
+  viewport(1024);
+  render({
+    phase: "thinking",
+    transcriptOpen: true,
+    heard: "What time is it?",
+    exchanges: [{ role: "user", text: "What time is it?" }],
+  });
+
+  const lines = [...container.querySelectorAll("p")].map((line) => line.textContent);
+  expect(lines).toEqual(["What time is it?"]);
+});
+
+it("shows a spoken reply only once if it is already in expanded history", () => {
+  viewport(1024);
+  render({
+    phase: "speaking",
+    transcriptOpen: true,
+    caption: "It is almost noon.",
+    exchanges: [{ role: "bot", text: "It is almost noon." }],
+  });
+
+  const lines = [...container.querySelectorAll("p")].map((line) => line.textContent);
+  expect(lines).toEqual(["It is almost noon."]);
+});
+
 it("consumes call Escape before underlying document handlers", async () => {
   viewport(375);
   render({});

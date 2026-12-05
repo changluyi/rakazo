@@ -1,5 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { useNow } from "@rakazo/chat-ui/hooks";
+import { liveCallCaptions } from "@rakazo/core";
 import { BotAvatar, Button, cn, defaultBotAvatarValue } from "@rakazo/ui-web";
 import { Captions, ChevronDown, Mic, MicOff, PhoneOff, Settings } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -48,6 +49,8 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
   if (!call || call.minimized) return null;
   const onBotScreen = botId === call.botId;
   const ringing = call.phase === "ringing";
+  const recentExchanges = call.transcriptOpen ? call.exchanges.slice(-TRANSCRIPT_LINES) : [];
+  const { caption, heard } = liveCallCaptions(call, recentExchanges.at(-1));
   const activity =
     call.phase === "speaking"
       ? t`Speaking`
@@ -150,9 +153,14 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
         ) : null}
       </div>
 
-      {call.transcriptOpen ? (
-        <div className="mb-4 flex flex-col gap-1.5 border-t border-border pt-2.5 text-body leading-[1.45]">
-          {call.exchanges.slice(-TRANSCRIPT_LINES).map((exchange, index) => (
+      {call.transcriptOpen || caption || heard ? (
+        <div
+          className={cn(
+            "mb-4 flex flex-col gap-1.5 text-body",
+            call.transcriptOpen ? "border-t border-border pt-2.5 leading-[1.45]" : "text-center",
+          )}
+        >
+          {recentExchanges.map((exchange, index) => (
             <p
               key={`${exchange.role}-${index + 1}-${exchange.text.slice(0, 24)}`}
               className={cn(
@@ -164,16 +172,23 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
               {exchange.text}
             </p>
           ))}
-          {call.caption || call.heard ? (
-            <p className="truncate text-muted-foreground/70" dir="auto">
-              {call.caption || call.heard}
+          {caption ? (
+            <p
+              className={cn(
+                "wrap-anywhere text-foreground",
+                call.phase === "speaking" && "line-clamp-2",
+              )}
+              dir="auto"
+            >
+              {caption}
+            </p>
+          ) : null}
+          {heard ? (
+            <p className="line-clamp-2 wrap-anywhere text-muted-foreground" dir="auto">
+              {heard}
             </p>
           ) : null}
         </div>
-      ) : call.caption ? (
-        <p className="mb-4 text-center text-body text-muted-foreground" dir="auto">
-          {call.caption}
-        </p>
       ) : null}
 
       <div className="flex items-center justify-center gap-3">

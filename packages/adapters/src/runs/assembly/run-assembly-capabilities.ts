@@ -92,6 +92,7 @@ import { refreshTakeoverContinuePlan } from "../turn/takeover-resume.js";
 import { historyReplaysOutsideContent, historyToolResults } from "../turn/tool-step-calls.js";
 import type { ThreadHistory, TurnContext } from "./run-assembly-history.js";
 import type { ConnectedRun, RunRecords, SavedTurn } from "./run-assembly-records.js";
+import { loadRunSourceMessage } from "./run-assembly-records.js";
 import { lazyRunComputer } from "./run-computer.js";
 import {
   BOT_DIRECTORY_LIMIT,
@@ -527,19 +528,7 @@ export async function resolveRunCapabilities(
           { userId: run.userId, spaceId: run.spaceId },
           mainRunModel,
         ));
-  const sourceMessage =
-    (run.trigger === "user" || run.trigger === "follow_up") && run.sourceMessageId
-      ? await deps.prisma.message.findUnique({
-          where: { id: run.sourceMessageId },
-          select: {
-            id: true,
-            clientNonce: true,
-            role: true,
-            blocks: true,
-            threadId: true,
-          },
-        })
-      : null;
+  const sourceMessage = await loadRunSourceMessage(hold);
   // Calls carry no schema flag: the sending client encodes them in the clientNonce.
   const sourceClientNonce = isAppConnectionFollowUp(run)
     ? null
@@ -554,6 +543,21 @@ export async function resolveRunCapabilities(
   const callEndRun = run.trigger === "call_end";
   const callClientNonceForRun = callEndRun ? run.clientNonce : sourceClientNonce;
   const voiceCall = callEndRun || isCallClientNonce(sourceClientNonce);
+  // The claimed run carries the pre-claim snapshot, before the worker stamps its first start.
+  if (
+    voiceCall &&
+    !callEndRun &&
+    ownerStartedRun &&
+    !run.startedAt &&
+    !run.modelPinned &&
+    !storedTurnCheckpoint &&
+    !heldForTakeover &&
+    !hold.takeover.resumeCheckpoint &&
+    run.thinkingLevel == null &&
+    mainRunModel.thinkingLevel == null
+  ) {
+    mainRunModel.thinkingLevel = "low";
+  }
   const acceptsImages =
     deps.runtime.describe().capabilities.scripted ||
     modelSeesImages ||

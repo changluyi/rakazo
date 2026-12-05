@@ -382,6 +382,14 @@ export async function loadRunRecords(
 
 export type RunRecords = Awaited<ReturnType<typeof loadRunRecords>>;
 
+export async function loadRunSourceMessage({ deps, run }: RunHold) {
+  if ((run.trigger !== "user" && run.trigger !== "follow_up") || !run.sourceMessageId) return null;
+  return deps.prisma.message.findUnique({
+    where: { id: run.sourceMessageId },
+    select: { id: true, clientNonce: true, role: true, blocks: true, threadId: true },
+  });
+}
+
 export async function connectRun(
   services: RunExecutorServices,
   hold: RunHold,
