@@ -56,6 +56,7 @@ export interface CallState {
   phase: CallPhase;
   muted: boolean;
   microphoneDenied?: true;
+  transcribing?: true;
   /** The call window is tucked away; the call keeps running. */
   minimized: boolean;
   transcriptOpen: boolean;
@@ -245,8 +246,10 @@ export function startCall(call: {
   });
   unsubDictation = dictation.subscribe((heard) => {
     if (!state || streamingMic?.active) return;
+    const transcribing = heard.status === "transcribing" || undefined;
     if (heard.status === "listening") {
       set({
+        transcribing,
         heard: pendingCallSecretAsk(thread) ? "" : heard.transcript,
         ...(state.microphoneDenied && (dictation.recording || heard.transcript)
           ? { microphoneDenied: undefined }
@@ -256,9 +259,9 @@ export function startCall(call: {
     } else interim.clear();
     if (heard.error) {
       if (heard.status === "idle") micOpen = false;
-      if (heard.microphoneDenied) set({ microphoneDenied: true, heard: "" });
-      else set({ microphoneDenied: undefined, caption: heard.error });
-    }
+      if (heard.microphoneDenied) set({ transcribing, microphoneDenied: true, heard: "" });
+      else set({ transcribing, microphoneDenied: undefined, caption: heard.error });
+    } else if (state.transcribing !== transcribing) set({ transcribing });
   });
   watchThread(call.botId);
   emit();

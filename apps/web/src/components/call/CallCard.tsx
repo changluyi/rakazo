@@ -65,7 +65,9 @@ export function CallCard({ onSettings }: { onSettings: () => void }) {
         ? t`Microphone failed`
         : call.muted
           ? t`Muted`
-          : t`Listening`;
+          : call.transcribing
+            ? t`Transcribing…`
+            : t`Listening`;
   return (
     <CallWindow
       onKeyDown={(event) => onKey(event.nativeEvent)}

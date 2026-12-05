@@ -140,6 +140,21 @@ it("announces Calling without showing a clock before connection", () => {
   expect(container.textContent).not.toMatch(/\d{2}:\d{2}/);
 });
 
+it("announces transcription while the caller's audio is being processed", () => {
+  viewport(375);
+  render({ transcribing: true });
+  const call = document.querySelector('[data-testid="call-view"]');
+  const status = call?.querySelector('[aria-live="polite"]');
+  expect(status?.textContent).toBe("Transcribing…");
+  expect(call?.querySelectorAll("p")).toHaveLength(0);
+
+  render({ transcribing: true, phase: "thinking" });
+  expect(status?.textContent).toBe("Thinking");
+  render({ transcribing: true, phase: "speaking", caption: "An answer." });
+  expect(status?.textContent).toBe("Speaking");
+  expect(call?.textContent).toContain("An answer.");
+});
+
 it("shows how to recover from a denied microphone and lets the mic control retry", () => {
   viewport(375);
   render({ microphoneDenied: true, caption: "Permission denied" });

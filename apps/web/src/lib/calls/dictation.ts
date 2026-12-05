@@ -52,6 +52,9 @@ const ENDPOINT_SILENCE_MS = 1200;
 const CALL_RECORDING_SILENCE_MS = 640;
 const ENDPOINT_TICK_MS = 80;
 const SILENCE_RMS = 0.035;
+const CALL_SILENCE_RMS = 0.012;
+const CALL_SPEECH_SAMPLES = 2;
+const CALL_AUDIO_START_TIMEOUT_MS = 2_000;
 export const MAX_ENDPOINT_RECORDING_MS = 30_000;
 /** Web Speech codes that mean the cloud recognizer cannot be used. */
 const WEB_SPEECH_SERVICE_ERRORS = new Set([
@@ -586,7 +589,7 @@ export class Dictation {
     this.heardSpeech = false;
     this.endpointArmed = keptSpeech;
     const endpoint = mode === "endpoint";
-    const monitoring = this.monitorInput(stream, mine, endpoint ? silenceMs : undefined);
+    const monitoring = this.monitorInput(stream, mine, endpoint ? silenceMs : undefined, !!callId);
     if (endpoint && !monitoring) {
       if (!callId) for (const track of stream.getTracks()) track.stop();
       this.failListening(
@@ -633,18 +636,30 @@ export class Dictation {
    * Endpoint mode also uses it to end the turn after a quiet gap; `endpointMs` is
    * undefined in hold mode, where the caller's release ends the turn.
    */
-  private monitorInput(stream: MediaStream, mine: number, endpointMs: number | undefined): boolean {
+  private monitorInput(
+    stream: MediaStream,
+    mine: number,
+    endpointMs: number | undefined,
+    call: boolean,
+  ): boolean {
     const Ctor = audioContextCtor();
     if (!Ctor) return false;
     try {
       const ctx = new Ctor();
+      this.audioContext = ctx;
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 2048;
       source.connect(analyser);
-      this.audioContext = ctx;
-      if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {
+          if (call) this.failCapture(mine);
+        });
+      }
       const data = new Uint8Array(analyser.fftSize);
+      const threshold = call ? CALL_SILENCE_RMS : SILENCE_RMS;
+      let speechRun = 0;
+      let overlap = false;
       this.sampleInput = () => {
         if (this.token !== mine || ctx.state !== "running") return false;
         analyser.getByteTimeDomainData(data);
@@ -654,22 +669,38 @@ export class Dictation {
           sum += n * n;
         }
         this.speechSamples += 1;
-        const speech = Math.sqrt(sum / data.length) > SILENCE_RMS;
-        if (speech) {
-          this.heardSpeech = true;
-          this.endpointArmed = true;
-          if (this.replyPlaying?.()) this.capturedOverReply = true;
+        if (Math.sqrt(sum / data.length) <= threshold) {
+          speechRun = 0;
+          overlap = false;
+          return false;
         }
-        return speech;
+        overlap ||= this.replyPlaying?.() ?? false;
+        // Quiet voices may barely register after a phone's audio processing. Requiring
+        // consecutive readings keeps a short click from arming the lower threshold.
+        if (call && ++speechRun < CALL_SPEECH_SAMPLES) return false;
+        this.heardSpeech = true;
+        this.endpointArmed = true;
+        this.capturedOverReply ||= overlap;
+        return true;
       };
       let silentFor = 0;
       const startedAt = Date.now();
+      let unavailableSince = startedAt;
       this.vadTimer = setInterval(() => {
         const media = this.media;
         if (this.token !== mine || !media || media.state === "inactive") return;
+        const now = Date.now();
+        if (call && ctx.state !== "running") {
+          speechRun = 0;
+          overlap = false;
+          if (ctx.state === "closed" || now - unavailableSince >= CALL_AUDIO_START_TIMEOUT_MS) {
+            this.failCapture(mine);
+          }
+          return;
+        }
+        unavailableSince = now;
         const speaking = this.sampleInput?.();
-        const full =
-          endpointMs !== undefined && Date.now() - startedAt >= MAX_ENDPOINT_RECORDING_MS;
+        const full = endpointMs !== undefined && now - startedAt >= MAX_ENDPOINT_RECORDING_MS;
         if (full && !this.endpointArmed) {
           this.finish(this.snapshot.transcript, mine);
           return;

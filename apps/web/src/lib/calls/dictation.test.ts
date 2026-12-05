@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 function stubRecorderFallback(fetchMock: ReturnType<typeof vi.fn>) {
-  const track = { stop: vi.fn() };
+  const track = Object.assign(new EventTarget(), { readyState: "live", stop: vi.fn() });
   vi.stubGlobal("navigator", {
     mediaDevices: {
       getUserMedia: vi.fn(async () => ({ getTracks: () => [track] })),
@@ -47,6 +47,7 @@ function stubRecorderFallback(fetchMock: ReturnType<typeof vi.fn>) {
       }
     },
   );
+  return track;
 }
 
 describe("Dictation recorder fallback", () => {
@@ -99,6 +100,51 @@ describe("Dictation recorder fallback", () => {
       microphoneDenied: true,
     });
   });
+
+  it.each(["pending", "rejected"] as const)(
+    "releases the call microphone when starting the audio context is %s",
+    async (startup) => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn();
+      const track = stubRecorderFallback(fetchMock);
+      const resume = deferred<void>();
+      const close = vi.fn(async () => undefined);
+      vi.stubGlobal(
+        "AudioContext",
+        class {
+          state = "suspended";
+          createMediaStreamSource() {
+            return { connect() {} };
+          }
+          createAnalyser() {
+            return { fftSize: 2048, getByteTimeDomainData: vi.fn() };
+          }
+          resume() {
+            return resume.promise;
+          }
+          close = close;
+        },
+      );
+      const onFinal = vi.fn();
+      const dictation = new Dictation();
+      await dictation.listen({ mode: "endpoint", callId: "call-1", autoLanguage: true, onFinal });
+      expect(dictation.recording).toBe(true);
+      if (startup === "rejected") {
+        resume.reject(new DOMException("Could not start audio", "InvalidStateError"));
+        await Promise.resolve();
+      } else {
+        await vi.advanceTimersByTimeAsync(1_920);
+        expect(dictation.state.status).toBe("listening");
+        await vi.advanceTimersByTimeAsync(80);
+      }
+      expect(dictation.state).toMatchObject({ status: "idle", error: "Microphone failed" });
+      expect(dictation.recording).toBe(false);
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(onFinal).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("stops tracks if hold-to-talk is cancelled while the mic prompt is open", async () => {
     const track = { stop: vi.fn() };
@@ -677,13 +723,21 @@ describe("Dictation recorder fallback", () => {
     };
     await dictation.listen(options);
     if (id) {
-      await vi.advanceTimersByTimeAsync(MAX_ENDPOINT_RECORDING_MS);
+      // A single loud click during playback must never arm the microphone.
+      level.current = 0.6;
+      await vi.advanceTimersByTimeAsync(80);
+      level.current = 0;
+      await vi.advanceTimersByTimeAsync(gap);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(stopped).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(MAX_ENDPOINT_RECORDING_MS - gap - 80);
       expect(onFinal).toHaveBeenCalledExactlyOnceWith("");
       expect(fetchMock).not.toHaveBeenCalled();
       expect(track.stop).not.toHaveBeenCalled();
       onFinal.mockClear();
       stopped.mockClear();
-      level.current = 0.6;
+      // Two byte steps are ~0.0156 RMS, below the ordinary dictation threshold.
+      level.current = 2 / 127;
       await dictation.listen(options);
       expect(getUserMedia).toHaveBeenCalledOnce();
     }
@@ -691,6 +745,7 @@ describe("Dictation recorder fallback", () => {
     expect(dictation.state.status).toBe("listening");
     await vi.advanceTimersByTimeAsync(80);
     replyPlaying = false;
+    if (id) await vi.advanceTimersByTimeAsync(80);
     level.current = 0;
     await vi.advanceTimersByTimeAsync(gap - 80);
     expect(stopped).not.toHaveBeenCalled();

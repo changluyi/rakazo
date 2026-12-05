@@ -123,6 +123,17 @@ describe("call session", () => {
     expect(listen).toHaveBeenCalledWith(expect.objectContaining({ transcribe: true }));
   });
 
+  it("reflects pending transcription without changing the conversation phase", async () => {
+    await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
+    const listener = vi.mocked(dictation.subscribe).mock.calls.at(-1)?.[0];
+    listener?.({ status: "transcribing", transcript: "" });
+    expect(getSnapshot()).toMatchObject({ phase: "listening", transcribing: true, heard: "" });
+
+    listener?.({ status: "idle", transcript: "", error: "Transcription request timed out." });
+    expect(getSnapshot()?.transcribing).toBeUndefined();
+    expect(getSnapshot()?.caption).toBe("Transcription request timed out.");
+  });
+
   it("waits for mic permission retry and drops the denial when audio is recognized", async () => {
     await answeredCall({ botId: "call-bot", botName: "Ada", transcribe: true });
     const listener = vi.mocked(dictation.subscribe).mock.calls.at(-1)?.[0];
