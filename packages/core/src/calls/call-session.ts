@@ -77,6 +77,53 @@ export function createCallSendTracker() {
   };
 }
 
+/** Supersedes a pending routing request and recovers a run that was already committed. */
+export function createCallDecisionTracker() {
+  let pending: AbortController | null = null;
+  let mayHaveCommitted = false;
+  const seenRuns = new Set<string>();
+  const abort = () => {
+    if (!pending) return;
+    pending.abort();
+    pending = null;
+    mayHaveCommitted = true;
+  };
+  return {
+    get pending() {
+      return pending !== null;
+    },
+    start() {
+      abort();
+      pending = new AbortController();
+      return pending.signal;
+    },
+    finish(signal: AbortSignal) {
+      if (pending?.signal === signal) pending = null;
+    },
+    abort,
+    reset() {
+      abort();
+      mayHaveCommitted = false;
+      seenRuns.clear();
+    },
+    remember(runId: string) {
+      seenRuns.add(runId);
+    },
+    recoverRun(
+      messages: readonly { role: string; callId?: string; runId?: string }[],
+      callId: string,
+    ) {
+      if (!mayHaveCommitted) return undefined;
+      const runId = messages.findLast(
+        (message) => message.role === "user" && message.callId === callId && message.runId,
+      )?.runId;
+      if (!runId || seenRuns.has(runId)) return undefined;
+      seenRuns.add(runId);
+      return runId;
+    },
+  };
+}
+
 /** The parts of the call's thread that decide what a spoken turn does. */
 export type CallThread = {
   run: { id: string; status: string } | null;

@@ -53,6 +53,7 @@ vi.mock("../api/api", () => ({
 }));
 vi.mock("../calls/call-session", () => ({
   getSnapshot: vi.fn((): null => null),
+  setCallConversation: vi.fn(),
   setCallProviderTranscribe: vi.fn(),
   startCall: vi.fn(() => "call-1"),
 }));

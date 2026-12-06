@@ -2463,6 +2463,11 @@ msgstr "通话"
 msgid "Call back"
 msgstr "回拨"
 
+#: apps/mobile/lib/voice/voice-connection-model-fields.tsx
+#: apps/web/src/pages/settings/voice-connection-model-fields.tsx
+msgid "Call conversation model"
+msgstr "通话模型"
+
 #: apps/mobile/app/(settings)/voice.tsx
 msgid "Call greeting"
 msgstr "通话问候语"
@@ -12744,6 +12749,11 @@ msgstr "Bot 无法回复，因为已达到其提供商的使用限额。"
 #: apps/mobile/lib/cards/run-error-presentation.ts
 msgid "The bot couldn't reply because its provider's weekly limit was reached."
 msgstr "Bot 无法回复，因为已达到其提供商的每周限额。"
+
+#: apps/mobile/lib/calls/call-session.ts
+#: apps/web/src/lib/calls/call-session.ts
+msgid "The bot is still working on your last request."
+msgstr "Bot 还在处理你上一条请求。"
 
 #: apps/mobile/components/thread/ask-block.tsx
 #: apps/web/src/components/messages/SecretAskCard.tsx

@@ -539,6 +539,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["threads/head"],
       ["threads/react"],
       ["threads/endCall"],
+      ["threads/callTurn"],
       ["threads/answerCall"],
       ["threads/confirmCallAnswer"],
       ["threads/releaseCallAnswer"],

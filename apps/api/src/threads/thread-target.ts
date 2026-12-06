@@ -56,6 +56,7 @@ import {
   withTransactionRetry,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { assertCallOpen, CallChiefBusyError } from "../calls/routed-call-turn.js";
 import {
   buildSendPrompt,
   buildUserMessageBlocks,
@@ -541,6 +542,8 @@ export async function sendThreadMessage(
     nativeCalendarDeviceDigest?: string;
     /** No model to start a turn: the send may only stop active work. */
     noModel?: boolean;
+    /** A new delegated voice task can only start in an idle chat. */
+    routedCall?: { callId: string; signal?: AbortSignal };
   },
   releaseTakeover?: (runId: string) => Promise<void>,
   /** Runs saved with the message, after the thread lock and before the message is routed. */
@@ -700,6 +703,11 @@ export async function sendThreadMessage(
             routine: { select: { inChat: true } },
           },
         });
+        if (input.routedCall) {
+          await assertCallOpen(tx, target.threadId, input.routedCall.callId, actor.userId);
+          input.routedCall.signal?.throwIfAborted();
+          if (activeRuns.some(runHoldsChat)) throw new CallChiefBusyError();
+        }
         if (input.imageHandling === "confirm") {
           await assertImageRecipients(tx, actor, target, text, attachmentBlocks, {
             botId: target.botId,

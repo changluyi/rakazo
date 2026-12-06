@@ -98,6 +98,16 @@ export function productionDeps({
           return sent.runId;
         }),
       ),
+    decide: (botId, text, turnId, signal) =>
+      endOnUnauthorized(
+        callContext().then((requestContext) =>
+          rpc(
+            "threads/callTurn",
+            { botId, text, callId: sessionCallId, turnId },
+            { requestContext, signal },
+          ),
+        ),
+      ),
     answer: (botId, ask, clientNonce) =>
       endOnUnauthorized(
         callContext().then(async (requestContext) => {

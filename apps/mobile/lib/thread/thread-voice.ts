@@ -23,6 +23,7 @@ import {
 } from "../calls/call-language-preference";
 import {
   getSnapshot as getCallSnapshot,
+  setCallConversation,
   setCallProviderTranscribe,
   startCall,
 } from "../calls/call-session";
@@ -217,7 +218,14 @@ export function useThreadVoiceCall({
     const targetBotId = botId;
     if (!targetBotId || voiceCallStarting.current) return;
     voiceCallStarting.current = true;
-    const loadVoiceStatus = () => rpc("voice/status");
+    let conversation = false;
+    const loadVoiceStatus = async (requestContext?: ApiRequestContext) => {
+      const status = requestContext
+        ? await rpc("voice/status", {}, { requestContext })
+        : await rpc("voice/status");
+      conversation = status.conversation === true;
+      return status;
+    };
     const spaceId = selectedSpaceId();
     // A late answer must not act on another chat or a newer sign-in.
     const stillHere = () =>
@@ -278,6 +286,7 @@ export function useThreadVoiceCall({
         botColor: mentionBots.find((bot) => bot.id === targetBotId)?.color,
         botAvatarSet: mentionBots.find((bot) => bot.id === targetBotId)?.avatarSet,
         transcribe: plan.transcribe,
+        ...(conversation ? { conversation } : {}),
         autoLanguage,
         greeting: greet ? callGreeting(botName, callerName, switchedHere) : undefined,
         session: setupSession,
@@ -290,9 +299,10 @@ export function useThreadVoiceCall({
       });
       if (!startedCallId) return;
       if (plan.kind === "device" && !autoLanguage) {
-        void probeProviderTranscribe(loadVoiceStatus)
+        void probeProviderTranscribe(() => loadVoiceStatus(requestContext))
           .then((enabled) => {
             if (enabled) setCallProviderTranscribe(true, startedCallId);
+            if (conversation) setCallConversation(true, startedCallId);
           })
           .catch(() => undefined);
       }

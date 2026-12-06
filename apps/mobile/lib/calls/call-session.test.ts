@@ -176,6 +176,7 @@ function fakes(opts: { onDevice?: boolean; loadThread?: boolean } = {}) {
       _clientNonce: string,
     ) => undefined,
   );
+  const decide = vi.fn<CallDeps["decide"]>(async () => ({ kind: "legacy" }));
   const followUp = vi.fn(async (_botId: string, _text: string, _clientNonce: string) => undefined);
   const closeCall = vi.fn(async (_botId: string, _callId: string) => undefined);
   const unwatch = vi.fn();
@@ -218,6 +219,7 @@ function fakes(opts: { onDevice?: boolean; loadThread?: boolean } = {}) {
     // The fake clip carries the words, so transcription is the identity.
     transcribe: async (clip) => clip.base64,
     send,
+    decide,
     answer,
     followUp,
     endCall: closeCall,
@@ -251,6 +253,7 @@ function fakes(opts: { onDevice?: boolean; loadThread?: boolean } = {}) {
     spoken,
     queued,
     send,
+    decide,
     answer,
     followUp,
     closeCall,
@@ -460,6 +463,94 @@ describe("mobile call session", () => {
       expect.stringMatching(/^call:/),
     );
     expect(getSnapshot()).toMatchObject({ phase: "thinking", heard: "how is the deploy going" });
+  });
+
+  it("keeps native captions and device recognition available during a quick reply", async () => {
+    const fake = fakes({ onDevice: true });
+    fake.decide.mockResolvedValueOnce({
+      kind: "reply",
+      text: "Yes, I can hear you.",
+      messageId: "quick",
+    });
+    startCall({ botId: "bot-1", botName: "Ada", conversation: true }, fake.deps);
+    await flush();
+    fake.hear("Can you hear me?");
+    await flush();
+    fake.replyWith("quick", "Yes, I can hear you.");
+    expect(fake.send).not.toHaveBeenCalled();
+    expect(fake.spoken).toEqual(["Yes, I can hear you."]);
+    expect(getSnapshot()).toMatchObject({
+      phase: "speaking",
+      caption: "Yes, I can hear you.",
+      exchanges: [
+        { role: "user", text: "Can you hear me?" },
+        { role: "bot", text: "Yes, I can hear you." },
+      ],
+    });
+    fake.interim("Wait, another question");
+    expect(getSnapshot()?.heard).toBe("Wait, another question");
+    fake.hear("Wait, another question");
+    await flush();
+    expect(fake.stopSpeaking).toHaveBeenCalledOnce();
+    expect(fake.decide).toHaveBeenCalledTimes(2);
+  });
+
+  it("hangs up on a routed caller's goodbye without sending another turn", async () => {
+    const fake = fakes({ onDevice: true });
+    const id = startCall({ botId: "bot-1", botName: "Ada", conversation: true }, fake.deps);
+    await flush();
+    fake.hear("结束通话");
+    await flush();
+    expect(getSnapshot()).toBeNull();
+    expect(fake.closeCall).toHaveBeenCalledExactlyOnceWith("bot-1", id);
+    expect(fake.decide).not.toHaveBeenCalled();
+    expect(fake.send).not.toHaveBeenCalled();
+    expect(fake.followUp).not.toHaveBeenCalled();
+  });
+
+  it("keeps a delegated result until the latest quick reply finishes", async () => {
+    const fake = fakes({ onDevice: true });
+    fake.decide
+      .mockResolvedValueOnce({ kind: "delegated", runId: "chief-run" })
+      .mockResolvedValueOnce({ kind: "reply", text: "I'm here.", messageId: "quick" });
+    startCall({ botId: "bot-1", botName: "Ada", conversation: true }, fake.deps);
+    await flush();
+    fake.hear("Check the build");
+    await flush();
+    fake.hear("Are you there?");
+    await flush();
+    const message: MobileMessage = {
+      id: "chief",
+      role: "bot",
+      runId: "chief-run",
+      blocks: [{ kind: "text", text: "The build passed." }],
+    };
+    fake.thread({ ...idleThread("bot-1"), messages: [message] }, message);
+    fake.replyWith("chief", "The build passed.", "chief-run");
+    fake.replyWith("quick", "I'm here.");
+    expect(fake.spoken).toEqual(["I'm here."]);
+    fake.speeches[0]?.resolve();
+    await vi.waitFor(() => expect(fake.spoken).toEqual(["I'm here.", "The build passed."]));
+    fake.replyWith("chief", "The build passed.", "chief-run");
+    expect(fake.spoken).toHaveLength(2);
+  });
+
+  it("waits to close the routed turn and drops its audio after hanging up", async () => {
+    const fake = fakes();
+    const pending = deferred<Awaited<ReturnType<CallDeps["decide"]>>>();
+    fake.decide.mockReturnValueOnce(pending.promise);
+    const id = startCall({ botId: "bot-1", botName: "Ada", conversation: true }, fake.deps);
+    await flush();
+    fake.say("Good morning");
+    await flush();
+    endCall();
+    expect(fake.closeCall).not.toHaveBeenCalled();
+    const next = fakes();
+    startCall({ botId: "bot-1", botName: "Ada", conversation: true }, next.deps);
+    pending.resolve({ kind: "reply", text: "Good morning.", messageId: "old-quick" });
+    await flush();
+    expect(fake.closeCall).toHaveBeenCalledExactlyOnceWith("bot-1", id);
+    expect(next.spoken).toEqual([]);
   });
 
   describe("answering what the bot is waiting on", () => {

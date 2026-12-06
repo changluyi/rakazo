@@ -26,6 +26,7 @@ export function useBotCall({
       botAvatarSet: bot.avatarSet,
       transcribe: voiceStatus ? Boolean(voiceStatus.transcribe) : undefined,
       streamingTranscription: voiceStatus.streamingTranscription,
+      conversation: voiceStatus.conversation,
       spaceId: bot.spaceId,
     });
   }

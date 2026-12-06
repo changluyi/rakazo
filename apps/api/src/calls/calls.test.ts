@@ -36,6 +36,12 @@ describe("call route gates", () => {
         () => client.threads.answerCall(input),
         () => client.threads.declineCall({ ...input, outcome: "declined" }),
         () => client.threads.endCall(input),
+        () =>
+          client.threads.callTurn({
+            ...input,
+            turnId: "00000000-0000-4000-8000-000000000001",
+            text: "Hello",
+          }),
       ]) {
         await expect(call()).rejects.toMatchObject({ code: "NOT_FOUND" });
       }
@@ -57,6 +63,13 @@ describe("call route gates", () => {
       client.threads.declineCall({ ...input, outcome: "declined" }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(client.threads.endCall(input)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      client.threads.callTurn({
+        ...input,
+        turnId: "00000000-0000-4000-8000-000000000001",
+        text: "Hello",
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 });
 

@@ -134,6 +134,7 @@ export function toVoiceCredential(row: {
     ...(row.server?.streamingEndpoint ? { streamingEndpoint: row.server.streamingEndpoint } : {}),
     ttsModel: row.server?.ttsModel ?? "",
     sttModel: row.server?.sttModel ?? "",
+    ...(row.server?.conversationModel ? { conversationModel: row.server.conversationModel } : {}),
     ...(row.server?.transcriptionVocabulary
       ? { transcriptionVocabulary: row.server.transcriptionVocabulary }
       : {}),
@@ -188,6 +189,7 @@ export function voiceCredentialPlaintext(input: {
   streamingApiKey?: string;
   ttsModel?: string;
   sttModel?: string;
+  conversationModel?: string;
   transcriptionVocabulary?: string;
   /** The stored secret for this provider; blank fields keep its key and models. */
   previousPlaintext?: string;
@@ -220,6 +222,7 @@ export function voiceCredentialPlaintext(input: {
         streamingApiKey: input.streamingApiKey,
         ttsModel: input.ttsModel,
         sttModel: input.sttModel,
+        conversationModel: input.conversationModel,
         transcriptionVocabulary: input.transcriptionVocabulary,
       },
       input.previousPlaintext,
@@ -262,16 +265,20 @@ export async function includedVoice(
   };
 }
 
-/** Only a connection that offers realtime transcription needs to load its saved endpoint. */
+/** Read the optional call capabilities of the effective voice connection. */
 export async function effectiveVoiceStatus(deps: VoiceDeps, actor: Actor, scope?: SettingsScope) {
   const cred = await findDefaultVoiceCredential(deps.prisma, actor, scope);
   if (cred) {
     const status = toVoiceStatus(cred);
-    if (!deps.env?.phoneCallsEnabled || !catalogEntry(cred.provider)?.streamingTranscription) {
+    if (!deps.env?.phoneCallsEnabled || cred.provider !== OPENAI_COMPATIBLE_VOICE_PROVIDER_ID) {
       return status;
     }
     const server = await voiceCredentialServer(deps, actor, cred);
-    return server?.streamingEndpoint ? { ...status, streamingTranscription: true } : status;
+    return {
+      ...status,
+      ...(server?.streamingEndpoint ? { streamingTranscription: true } : {}),
+      ...(server?.conversationModel ? { conversation: true } : {}),
+    };
   }
   const included = await includedVoice(deps, actor, scope);
   if (!included || (!included.synthesize && !included.transcribe)) return toVoiceStatus(null);
@@ -439,6 +446,7 @@ export async function persistVoiceCredential(
     streamingApiKey?: string;
     ttsModel?: string;
     sttModel?: string;
+    conversationModel?: string;
     transcriptionVocabulary?: string;
     /** Which copy the connection becomes the default voice in; omitted is what applies. */
     scope?: SettingsScope;

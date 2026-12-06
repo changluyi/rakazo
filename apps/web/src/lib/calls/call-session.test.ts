@@ -69,6 +69,7 @@ vi.mock("../query/rpc.js", () => ({
   rpc: {
     threads: {
       answer: vi.fn(),
+      callTurn: vi.fn(),
       endCall: vi.fn(async () => ({ ok: true })),
       followUp: vi.fn(),
       get: vi.fn(),
@@ -84,6 +85,7 @@ const speak = vi.mocked(speaker.speak);
 const queue = vi.mocked(speaker.queue);
 const isSpeaking = vi.mocked(speaker.isSpeaking);
 const send = vi.mocked(rpc.threads.send);
+const decide = vi.mocked(rpc.threads.callTurn);
 const answer = vi.mocked(rpc.threads.answer);
 const followUp = vi.mocked(rpc.threads.followUp);
 const getThread = vi.mocked(rpc.threads.get);
@@ -121,6 +123,107 @@ describe("call session", () => {
       muted: false,
     });
     expect(listen).toHaveBeenCalledWith(expect.objectContaining({ transcribe: true }));
+  });
+
+  it("says a quick reply once even if the same message reaches the thread first", async () => {
+    await answeredCall({
+      botId: "call-bot",
+      botName: "Ada",
+      conversation: true,
+      answered: { callId: "call-1", opening: "" },
+    });
+    const result = deferred<Awaited<ReturnType<typeof rpc.threads.callTurn>>>();
+    decide.mockReturnValueOnce(result.promise);
+    await heard("How are you?");
+    const feed = vi.mocked(runThreadSubscription).mock.calls.at(-1)?.[0];
+    getThread.mockResolvedValueOnce(
+      snapshot([{ ...botMessage("quick", "Doing well."), runId: undefined, callId: "call-1" }]),
+    );
+    await feed?.refresh();
+    expect(speak).not.toHaveBeenCalled();
+    result.resolve({ kind: "reply", text: "Doing well.", messageId: "quick" });
+    await flushMicrotasks();
+    expect(send).not.toHaveBeenCalled();
+    expect(speak).toHaveBeenCalledExactlyOnceWith("Doing well.", {
+      botId: "call-bot",
+      messageId: "quick",
+      callId: "call-1",
+      spaceId: "current-space",
+    });
+    expect(getSnapshot()?.exchanges).toEqual([
+      { role: "user", text: "How are you?" },
+      { role: "bot", text: "Doing well." },
+    ]);
+  });
+
+  it("hangs up on a routed caller's goodbye without sending another turn", async () => {
+    await answeredCall({ botId: "call-bot", botName: "Ada", conversation: true });
+    await heard("拜拜");
+    expect(getSnapshot()).toBeNull();
+    expect(endCallRpc).toHaveBeenCalledOnce();
+    expect(decide).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(followUp).not.toHaveBeenCalled();
+  });
+
+  it("aborts older routing but still speaks its already-committed task", async () => {
+    await answeredCall({
+      botId: "call-bot",
+      botName: "Ada",
+      conversation: true,
+      answered: { callId: "call-1", opening: "" },
+    });
+    const earlier = deferred<Awaited<ReturnType<typeof rpc.threads.callTurn>>>();
+    decide
+      .mockImplementationOnce((_request, options) => {
+        options?.signal?.addEventListener("abort", () => earlier.reject(options.signal?.reason));
+        return earlier.promise;
+      })
+      .mockResolvedValueOnce({ kind: "busy" });
+    await heard("Check the build");
+    await heard("Check the deploy");
+    await flushMicrotasks();
+    expect(decide.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    const feed = vi.mocked(runThreadSubscription).mock.calls.at(-1)?.[0];
+    getThread.mockResolvedValueOnce(
+      snapshot([
+        { ...botMessage("routed-user", "Check the build"), role: "user", callId: "call-1" },
+        botMessage("chief", "The build passed."),
+      ]),
+    );
+    await feed?.refresh();
+    expect(speak).toHaveBeenCalledExactlyOnceWith(
+      "The build passed.",
+      expect.objectContaining({ messageId: "chief" }),
+    );
+  });
+
+  it("keeps the delegated run in scope while a later quick reply plays", async () => {
+    await answeredCall({ botId: "call-bot", botName: "Ada", conversation: true });
+    decide.mockResolvedValueOnce({ kind: "delegated", runId: "run-1" });
+    await heard("Check the build");
+    await flushMicrotasks();
+    decide.mockResolvedValueOnce({ kind: "reply", text: "I can hear you.", messageId: "quick" });
+    await heard("Can you hear me?");
+    await flushMicrotasks();
+    const speech = vi.mocked(speaker.subscribe).mock.calls.at(-1)?.[0];
+    speech?.({ status: "speaking", caption: "I can hear you." });
+    const feed = vi.mocked(runThreadSubscription).mock.calls.at(-1)?.[0];
+    getThread.mockResolvedValueOnce(
+      snapshot([
+        botMessage("chief", "The build passed."),
+        { ...botMessage("typed", "Can you hear me?"), role: "user", runId: undefined },
+        { ...botMessage("unrelated", "Not from this call."), runId: "other-run" },
+      ]),
+    );
+    await feed?.refresh();
+    expect(speak).toHaveBeenCalledTimes(1);
+    speech?.({ status: "idle" });
+    await vi.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+    expect(speak.mock.calls.map(([text]) => text)).toEqual([
+      "I can hear you.",
+      "The build passed.",
+    ]);
   });
 
   it("reflects pending transcription without changing the conversation phase", async () => {

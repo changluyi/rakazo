@@ -149,6 +149,7 @@ const deps: CallDeps = {
   record: vi.fn(),
   transcribe: vi.fn(),
   send: vi.fn(),
+  decide: vi.fn(),
   answer: vi.fn(),
   followUp: vi.fn(),
   endCall: async () => undefined,

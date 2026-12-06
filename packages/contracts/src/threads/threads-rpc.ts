@@ -94,6 +94,26 @@ export const threadsRpc = {
       .input(threadTarget.safeExtend({ cursor: z.number().int().min(-1) }))
       .output(eventIterator(ProductEventSchema)),
     send: oc.input(threadSendInput).output(threadSendOutput),
+    callTurn: oc
+      .input(
+        botId.safeExtend({
+          callId: z
+            .string()
+            .min(1)
+            .max(100)
+            .regex(/^[A-Za-z0-9-]+$/),
+          turnId: z.uuid(),
+          text: z.string().trim().min(1).max(4000),
+        }),
+      )
+      .output(
+        z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("legacy") }),
+          z.object({ kind: z.literal("reply"), text: z.string(), messageId: Id }),
+          z.object({ kind: z.literal("delegated"), runId: Id }),
+          z.object({ kind: z.literal("busy") }),
+        ]),
+      ),
     /**
      * A send that also test-runs the mentioned routines: the message and every run commit
      * together, keyed by the nonce. A separate procedure, because an API without it must

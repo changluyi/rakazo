@@ -317,6 +317,7 @@ export async function respondToMobileCall(call: IncomingBotCall, action: "answer
         botColor: call.color,
         botAvatarSet: call.avatarSet,
         transcribe: voice.transcribe,
+        conversation: voice.conversation,
         autoLanguage,
         greeting: result.opening,
         answered: { callId: target.callId },

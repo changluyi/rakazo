@@ -70,11 +70,14 @@ const filler = FILLER.join("|");
 // Whole-utterance only: a closing phrase alone, give or take filler on either side.
 const FAREWELL = new RegExp(`^(?:(?:${filler}) )*(?:${CLOSING.join("|")})(?: (?:${filler}))*$`);
 const MAX_WORDS = 8;
+const CHINESE_FAREWELL =
+  /^(?:再见|拜拜|挂了|挂电话|挂断(?:电话)?|结束通话|(?:我)?先挂了)[。！!]*$/u;
 
 /** True when the whole utterance is the caller saying goodbye, not a sentence mentioning one. */
 export function isFarewell(text: string): boolean {
   // "¿Eso es todo?" asks whether the call is over.
-  if (/[?¿]/.test(text)) return false;
+  if (/[?¿？]/.test(text)) return false;
+  if (CHINESE_FAREWELL.test(text.trim())) return true;
   const words = text
     .toLowerCase()
     .normalize("NFD")

@@ -73,6 +73,7 @@ export const VoiceCredentialSchema = z.object({
   streamingEndpoint: z.string().optional(),
   ttsModel: z.string().default(""),
   sttModel: z.string().default(""),
+  conversationModel: z.string().optional(),
   transcriptionVocabulary: z.string().optional(),
 });
 export type VoiceCredential = z.infer<typeof VoiceCredentialSchema>;
@@ -82,6 +83,7 @@ export const VoiceStatusSchema = z.object({
   ready: z.boolean(),
   transcribe: z.boolean(),
   streamingTranscription: z.boolean().optional(),
+  conversation: z.boolean().optional(),
   provider: z.string().nullable(),
   voiceId: z.string(),
 });

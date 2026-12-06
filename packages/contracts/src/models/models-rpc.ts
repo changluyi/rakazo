@@ -243,6 +243,8 @@ export const modelsRpc = {
             streamingApiKey: z.string().max(4096).optional(),
             ttsModel: z.string().max(200).optional(),
             sttModel: z.string().max(200).optional(),
+            /** Optional text model for ordinary conversation on the saved voice server. */
+            conversationModel: z.string().max(200).optional(),
             /** Omitted keeps the hint for the same server. Blank clears it. */
             transcriptionVocabulary: z
               .string()

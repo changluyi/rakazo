@@ -6,6 +6,7 @@ import {
   callClientNonce,
   callRunStatus,
   callTurn,
+  createCallDecisionTracker,
   createCallReplySpeech,
   createCallSendTracker,
   createInterimBargeIn,
@@ -27,7 +28,6 @@ import {
   spokenMemory,
   withBotSpeech,
 } from "@rakazo/core";
-import { getGlobalBroadcastChannel } from "better-auth/client";
 import { useSyncExternalStore } from "react";
 import {
   newLogoAvatarActivitySource,
@@ -37,6 +37,7 @@ import {
 import { reportClientError } from "../platform/monitoring";
 import { recheckSessionOnUnauthorized, rpc, selectedSpaceId } from "../query/rpc.js";
 import { errorText } from "../query/user-error";
+import { createCallIdentity } from "./call-identity.js";
 import { callAutoLanguage } from "./call-language-preference.js";
 import { pickUp } from "./call-pickup.js";
 import { createCallStreamingMic } from "./call-streaming-mic.js";
@@ -73,20 +74,14 @@ export interface CallState {
 export const ECHO_GUARD_MS = 600;
 /** Longest sign-out waits for pending hang-ups while the session still exists. */
 export const SIGN_OUT_HANG_UP_MS = 3_000;
-/**
- * The last signed-in user a tab confirmed. Signing in elsewhere sends no Better Auth message,
- * so other tabs learn of a new account from this key's storage event.
- */
-export const SIGNED_IN_USER_KEY = "rakazo.signedInUser";
 let state: CallState | null = null;
-/** The signed-in user this page belongs to; undefined until the session first resolves. */
-let identity: string | null | undefined;
-/** Other tabs' sign-outs and account changes are watched once a user is signed in. */
-let watchingOtherTabs = false;
-/** The page is being left for a new session: an answer arriving before it unloads starts nothing. */
-let leaving = false;
-/** Shared by every message this call sends, so the thread can group one call's exchange. */
+const identity = createCallIdentity(endCallSignedOut);
+export const { sessionChangedUnderPage, isLeavingSession, syncCallIdentity, forgetSignedInUser } =
+  identity;
+export { SIGNED_IN_USER_KEY } from "./call-identity.js";
+
 let callId = "";
+let callSpaceId: string | null = null;
 /** Cancels the ringing of a call that is hung up before it picks up. */
 let pickup: AbortController | null = null;
 /** The bot's opening is playing: nothing else is spoken and the mic waits for it. */
@@ -128,15 +123,20 @@ let micOpen = false;
 let bargedIn = false;
 /** A turn is in flight: its reply must be spoken even if the mic reopened meanwhile. */
 let awaitingReply = false;
-/** The run whose approval card the caller was sent to answer on screen. */
 let approvalRunId: string | null = null;
 let awaitedRunId: string | null = null;
+let conversation = false;
+let turnSequence = 0;
+const decisions = createCallDecisionTracker();
+let speakingConversation = false;
+let conversationRunId: string | null = null;
 const finishedRunIds = new Set<string>();
 /** Counting down an interim phrase heard over the reply, before it counts as cutting in. */
 const interim = createInterimBargeIn(() => {
   if (state?.phase !== "speaking") return;
   // Never resume the cut-off message, and keep the idle it emits from reopening the mic.
   bargedIn = true;
+  speakingConversation = false;
   speaker.stop();
   sealStream();
   set({ phase: "listening", caption: "" });
@@ -175,23 +175,26 @@ export function startCall(call: {
   botAvatarSet?: BotAvatarSet;
   transcribe?: boolean;
   streamingTranscription?: boolean;
+  conversation?: boolean;
   spaceId?: string | null;
   autoLanguage?: boolean;
   /** The bot called and the user picked up: no ringing, and the bot speaks first. */
   answered?: { callId: string; opening: string };
 }): void {
-  if (leaving) return;
+  if (isLeavingSession()) return;
   endCall();
   prepareCallAudio();
   callId = call.answered?.callId ?? newClientId();
   transcribe = call.transcribe;
+  callSpaceId = call.spaceId ?? selectedSpaceId();
+  conversation = call.conversation === true;
   autoLanguage = call.autoLanguage ?? callAutoLanguage.get();
   streamingMic = call.streamingTranscription
     ? createCallStreamingMic(
         {
           callId,
           botId: call.botId,
-          spaceId: call.spaceId ?? selectedSpaceId(),
+          spaceId: callSpaceId,
           language: autoLanguage ? undefined : transcriptionLanguage(),
         },
         {
@@ -236,6 +239,7 @@ export function startCall(call: {
       set({ phase: "speaking", caption: speech.caption ?? "" });
       void openMic();
     } else if (speech.status === "idle" && state.phase !== "listening" && !bargedIn) {
+      speakingConversation = false;
       set({ caption: "" });
       // Everything written so far was said, but the run is still writing: wait for the rest
       // with the microphone as it was while speaking.
@@ -340,6 +344,9 @@ function dropCall(): void {
   awaitingReply = false;
   approvalRunId = null;
   awaitedRunId = null;
+  decisions.reset();
+  speakingConversation = false;
+  conversationRunId = null;
   finishedRunIds.clear();
   unsubSpeech?.();
   unsubDictation?.();
@@ -359,30 +366,10 @@ function dropCall(): void {
   }
 }
 
-/** Set once the session changed under this page; a pending sign-out then reloads instead. */
-let sessionChangedHere = false;
-export function sessionChangedUnderPage(): boolean {
-  return sessionChangedHere;
-}
-
 /** The session is already gone: end the call without a hang-up the old user can no longer send. */
 function endCallSignedOut(): void {
   sessionEpoch += 1;
   dropCall();
-}
-
-/**
- * The session changed under this page: end the call here, then load a fresh page so nothing
- * from the old session, such as a pending call start or a queued request, survives.
- */
-function reloadForNewSession(): void {
-  endCallSignedOut();
-  // A sign-out still waiting to send must not send it with the new session's cookie.
-  sessionChangedHere = true;
-  // Already leaving, for example signing out: that page load is fresh too.
-  if (leaving) return;
-  leaving = true;
-  window.location.reload();
 }
 
 /**
@@ -391,7 +378,7 @@ function reloadForNewSession(): void {
  * cookie they send may belong to no one or to another user. The page is left right after.
  */
 export async function endCallBeforeSignOut(): Promise<void> {
-  leaving = true;
+  identity.beginLeavingSession();
   endCall();
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
@@ -402,52 +389,6 @@ export async function endCallBeforeSignOut(): Promise<void> {
   ]);
   clearTimeout(timer);
   sessionEpoch += 1;
-}
-
-/** The page is being left for a new session: nothing more may be sent for the old one. */
-export function isLeavingSession(): boolean {
-  return leaving;
-}
-
-/** A call belongs to the signed-in user: when that user changes or signs out, the page reloads. */
-export function syncCallIdentity(userId: string | null): void {
-  const previous = identity;
-  if (previous === userId) return;
-  identity = userId;
-  publishSignedInUser(userId);
-  if (typeof previous === "string") reloadForNewSession();
-  else if (userId !== null) watchOtherTabs();
-}
-
-/** This page signed out and leaves on its own: other tabs reload, this one does not. */
-export function forgetSignedInUser(): void {
-  identity = null;
-  publishSignedInUser(null);
-}
-
-/**
- * Another tab signed out or confirmed another user: this tab's session lookup may stall or
- * still report the old user, so reload before anything runs with the other session's cookie.
- */
-function watchOtherTabs(): void {
-  if (watchingOtherTabs) return;
-  watchingOtherTabs = true;
-  getGlobalBroadcastChannel().subscribe((message) => {
-    if (message.data?.trigger === "signout" && typeof identity === "string") reloadForNewSession();
-  });
-  window.addEventListener("storage", (event) => {
-    if (event.key !== SIGNED_IN_USER_KEY || typeof identity !== "string") return;
-    if (event.newValue !== identity) reloadForNewSession();
-  });
-}
-
-function publishSignedInUser(userId: string | null): void {
-  try {
-    if (userId === null) localStorage.removeItem(SIGNED_IN_USER_KEY);
-    else localStorage.setItem(SIGNED_IN_USER_KEY, userId);
-  } catch {
-    // No storage (private mode, tests): other tabs still see sign-outs from Better Auth.
-  }
 }
 
 export function toggleMute(): void {
@@ -623,7 +564,8 @@ async function listen() {
   if (guardTimer || (autoLanguage && replyStillWritten())) return;
   const final = pendingTranscript;
   pendingTranscript = undefined;
-  set({ phase: "listening", heard: streamingDraft?.text ?? "" });
+  const midSentence = conversation && micOpen && state.phase === "speaking" ? state.heard : "";
+  set({ phase: "listening", heard: streamingDraft?.text ?? midSentence });
   speaker.stop();
   if (state.muted || pendingCallSecretAsk(thread)) {
     pauseMic();
@@ -634,6 +576,7 @@ async function listen() {
     return;
   }
   await openMic();
+  if (conversation || conversationRunId) reactToThread();
 }
 
 /** Starts dictation unless it is already running, muted, or waiting on a typed secret. */
@@ -729,6 +672,7 @@ async function handleTranscript(
     if (guardTimer) clearTimeout(guardTimer);
     guardTimer = null;
     pendingTranscript = undefined;
+    speakingConversation = false;
     speaker.stop();
     sealStream();
     set({ phase: "thinking", caption: "" });
@@ -746,12 +690,16 @@ async function handleTranscript(
   // or commit this turn onto it. The same bot can be called again, so the bot id is not enough.
   const callFeed = feed;
   const turnCallId = callId;
+  const turnSeq = ++turnSequence;
+  const currentCall = () => state?.botId === botId && callId === turnCallId;
+  const currentTurn = () => currentCall() && turnSequence === turnSeq && !botEndedCall;
   const closing = isFarewell(text);
   // An approval is only answered on screen, next to its details; a spoken reply would be refused.
   if (turn.kind === "approve_on_screen") {
     // The caption covers a card the call never read; once tapped, it must not pass for the reply.
     spokenMessageIds.add(turn.messageId);
     approvalRunId = turn.runId;
+    decisions.abort();
     awaitingReply = true;
     if (closing) {
       hangUpAfterReply = true;
@@ -761,12 +709,18 @@ async function handleTranscript(
     void listen();
     return;
   }
+  if (conversation && closing) return endCall();
   approvalRunId = null;
-  awaitedRunId = turn.kind === "answer" ? turn.runId : null;
-  awaitingReply = true;
+  const signal = conversation && turn.kind !== "answer" ? decisions.start() : undefined;
+  if (!signal) {
+    decisions.abort();
+    awaitedRunId = turn.kind === "answer" ? turn.runId : null;
+    awaitingReply = true;
+  }
   set({
     heard: streamingDraft?.text || text,
     phase: "thinking",
+    ...(signal ? { caption: "" } : {}),
     exchanges: [...exchanges, { role: "user", text }],
   });
   if (closing) {
@@ -779,6 +733,56 @@ async function handleTranscript(
   }
   let releasePendingSend: () => void = () => undefined;
   try {
+    if (signal) {
+      const decision = rpc.threads.callTurn(
+        { botId, callId: turnCallId, turnId: newClientId(), text },
+        { context: { spaceId: callSpaceId }, signal },
+      );
+      releasePendingSend = callSends.track(turnCallId, decision);
+      void openMic();
+      const result = await decision;
+      decisions.finish(signal);
+      // A previous utterance may have dispatched the only background job this call can have.
+      if (result.kind === "delegated" && currentCall() && !botEndedCall) {
+        decisions.remember(result.runId);
+        if (currentTurn() || awaitedRunId === null) awaitedRunId = result.runId;
+        conversationRunId = result.runId;
+        awaitingReply = true;
+      }
+      if (!state || !currentTurn()) {
+        if (currentCall()) reactToThread();
+        return;
+      }
+      if (result.kind !== "legacy") {
+        if (result.kind === "reply") {
+          spokenMessageIds.add(result.messageId);
+          if (!pendingCallSecretAsk(thread)) {
+            speakingConversation = true;
+            set({
+              heard: streamingDraft?.text ?? "",
+              exchanges: withBotSpeech(state.exchanges, result.text, false),
+            });
+            spokenMemory.remember(result.text);
+            void speaker.speak(result.text, {
+              botId,
+              messageId: result.messageId,
+              callId,
+              spaceId: callSpaceId,
+            });
+            return;
+          }
+        }
+        await listen();
+        if (result.kind === "busy" && currentTurn() && state?.phase === "listening")
+          set({ caption: t`The bot is still working on your last request.` });
+        return;
+      }
+      // An explicit legacy response confirms the server did not commit this turn.
+      conversation = false;
+      awaitedRunId = null;
+      awaitingReply = true;
+      releasePendingSend();
+    }
     const clientNonce = callClientNonce(turnCallId);
     const sendRequest =
       turn.kind === "answer"
@@ -794,22 +798,23 @@ async function handleTranscript(
           : rpc.threads.send({ botId, clientNonce, text });
     releasePendingSend = callSends.track(turnCallId, sendRequest);
     const receipt = await sendRequest;
-    if (!state || state.botId !== botId || callId !== turnCallId) return;
+    if (!currentTurn()) return;
     if ("runId" in receipt) awaitedRunId = receipt.runId;
   } catch (error) {
-    if (!state || state.botId !== botId || callId !== turnCallId) return;
-    awaitingReply = false;
+    if (!currentTurn()) return;
+    if (signal) decisions.finish(signal);
+    else awaitingReply = false;
     set({ caption: errorText(error, t`Could not send that`) });
     void listen();
     return;
   } finally {
     releasePendingSend();
   }
-  if (!state || state.botId !== botId || callId !== turnCallId) return;
+  if (!currentTurn()) return;
   try {
     await callFeed?.load();
   } catch (error) {
-    if (!state || state.botId !== botId || callId !== turnCallId) return;
+    if (!currentTurn()) return;
     awaitingReply = false;
     set({ caption: errorText(error, t`Could not send that`) });
     void listen();
@@ -841,7 +846,14 @@ function reactToThread() {
     pauseMic();
     set({ heard: "" });
   }
-  if (openingPending) return;
+  const recoveredRunId = conversation && decisions.recoverRun(thread?.messages ?? [], callId);
+  if (recoveredRunId) {
+    conversationRunId = recoveredRunId;
+    awaitedRunId ??= recoveredRunId;
+    awaitingReply = true;
+  }
+  if (openingPending || decisions.pending || speakingConversation) return;
+  if (conversationRunId && state.phase === "listening" && state.heard) return;
   // A turn sent back to listening mid-flight must not drop the reply it is waiting for.
   if (state.phase === "listening" && !awaitingReply) return;
   const { botId } = state;
@@ -851,14 +863,15 @@ function reactToThread() {
   const turnIndex = messages.findLastIndex((message) => message.role === "user");
   const replyRunId = approvalRunId ?? awaitedRunId;
   speakAsWritten(replyRunId, messages);
-  const lastBot = messages
-    .slice(turnIndex + 1)
-    .findLast(
-      (message) =>
-        message.role === "bot" &&
-        !(message.id.startsWith("progress:") && replyFinished(message)) &&
-        (!replyRunId || message.runId === replyRunId),
-    );
+  const lastBot = (
+    replyRunId && replyRunId === conversationRunId ? messages : messages.slice(turnIndex + 1)
+  ).findLast(
+    (message) =>
+      message.role === "bot" &&
+      !(conversation && message.callId === callId && !message.runId) &&
+      !(message.id.startsWith("progress:") && replyFinished(message)) &&
+      (!replyRunId || message.runId === replyRunId),
+  );
   if (lastBot && !spokenMessageIds.has(lastBot.id) && replyFinished(lastBot)) {
     const text = speechFromBlocks(lastBot.blocks);
     const ask = lastBot.blocks.find((block) => block.kind === "ask" && block.status !== "answered");
@@ -871,7 +884,10 @@ function reactToThread() {
       // its run writes next.
       approvalRunId = approvalAsk ? (lastBot.runId ?? null) : null;
       awaitingReply = approvalRunId !== null;
-      // What was already said while the run wrote it is not said again.
+      if (!awaitingReply && lastBot.runId === conversationRunId) {
+        conversationRunId = null;
+        awaitedRunId = null;
+      }
       const streamed = Boolean(lastBot.runId && lastBot.runId === streamRunId);
       if (streamed) streamRunId = null;
       const rest = lastBot.runId ? replySpeech.finish(lastBot.runId, text, lastBot.id) : text;
@@ -909,6 +925,7 @@ function reactToThread() {
     awaitingReply = false;
     approvalRunId = null;
     awaitedRunId = null;
+    if (replyRunId === conversationRunId) conversationRunId = null;
     set({ caption: errorText(thread?.run?.id === replyRunId ? thread.run.error : undefined) });
     finishTurnWithoutReply();
   }

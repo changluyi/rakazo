@@ -730,6 +730,7 @@ export function accountRoutes(ctx: RouterContext) {
           streamingApiKey: input.streamingApiKey,
           ttsModel: input.ttsModel,
           sttModel: input.sttModel,
+          conversationModel: input.conversationModel,
           transcriptionVocabulary: input.transcriptionVocabulary,
           scope: input.scope,
           signal: context.signal,

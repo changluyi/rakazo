@@ -12,7 +12,6 @@ import {
 import type { Actor, CardAnswer } from "@rakazo/contracts";
 import { sendHasContent } from "@rakazo/contracts";
 import {
-  CALL_CLIENT_NONCE_PREFIX,
   ClientError,
   callClientNonce,
   expandSkillReferencesInPrompt,
@@ -35,6 +34,14 @@ import {
 } from "@rakazo/db";
 import { HANG_UP_PROMPT } from "../bots/hidden-turns.prompt.js";
 import { assertTeachingSendAllowed } from "../bots/taught-skills.js";
+import {
+  callerUtterance,
+  callMarkerClientNonce,
+  callNonceStartsWith,
+  routedCallNoncePrefix,
+  routedCallTurn,
+} from "../calls/routed-call-turn.js";
+import { decideCallConversation } from "../calls/voice-conversation.js";
 import {
   createRoutineTestRun,
   routineTestRunNonce,
@@ -74,12 +81,7 @@ import {
   withHeartbeats,
 } from "./shared.js";
 
-/** Deterministic nonce for a call's marker message. The unique (threadId, clientNonce)
- * index makes it the hang-up idempotency key, and the "call:" prefix lets clients derive
- * the marker's callId. User turns carry a uuid suffix, so they never collide. */
-export function callMarkerClientNonce(callId: string): string {
-  return `${CALL_CLIENT_NONCE_PREFIX}${callId}:marker`;
-}
+export { callMarkerClientNonce };
 
 /** A send with routines that already has runs saved under its nonce. */
 class SavedSubmission extends Error {}
@@ -554,6 +556,39 @@ export function threadsRoutes(ctx: RouterContext) {
           throw new ORPCError("CONFLICT", { message: "This call is no longer ringing." });
         return { ok: true as const };
       }),
+      callTurn: callsEnabled.threads.callTurn.handler(async ({ context, input, signal }) => {
+        const { actor } = context;
+        const target = await resolveThreadTarget(deps.prisma, actor, input);
+        if (target.kind !== "bot") throw new IsolationError();
+        await assertTeachingSendAllowed(deps.prisma, actor.spaceId, target.botId);
+        return routedCallTurn(
+          deps,
+          actor,
+          { ...input, threadId: target.threadId },
+          {
+            decide: () =>
+              decideCallConversation(
+                deps,
+                actor,
+                {
+                  botId: target.botId,
+                  threadId: target.threadId,
+                  callId: input.callId,
+                  text: input.text,
+                },
+                signal,
+              ),
+            delegate: (clientNonce) =>
+              send(actor, {
+                botId: target.botId,
+                text: input.text,
+                clientNonce,
+                routedCall: { callId: input.callId, signal },
+              }),
+            signal,
+          },
+        );
+      }),
       endCall: callsEnabled.threads.endCall.handler(async ({ context, input }) => {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input);
         if (target.kind !== "bot") throw new IsolationError();
@@ -563,6 +598,7 @@ export function threadsRoutes(ctx: RouterContext) {
         await settleCallRequest(deps, {
           threadId,
           callId: input.callId,
+          userId: context.actor.userId,
           from: ["answered"],
           ...(input.durationSeconds === undefined
             ? {}
@@ -581,16 +617,15 @@ export function threadsRoutes(ctx: RouterContext) {
         ];
         const committed = await deps.prisma
           .$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM threads WHERE id = ${threadId} FOR UPDATE`;
             // A late provider hang-up is harmless when the call never produced a
             // user utterance; do not create a phantom marker or follow-up run.
-            const userUtterance = await tx.message.findFirst({
-              where: {
-                threadId,
-                role: "user",
-                clientNonce: { startsWith: `${CALL_CLIENT_NONCE_PREFIX}${input.callId}:` },
-              },
-              select: { id: true },
-            });
+            const userUtterance = await callerUtterance(
+              tx,
+              threadId,
+              input.callId,
+              context.actor.userId,
+            );
             if (!userUtterance) return null;
             // The marker's deterministic nonce is the idempotency key: the unique
             // (threadId, clientNonce) index rejects a second hang-up, concurrent or not.
@@ -608,35 +643,49 @@ export function threadsRoutes(ctx: RouterContext) {
               type: "thread.message.created",
               payload: { messageId: message.id, role: "bot", blocks, callId: input.callId },
             });
-            const task = await tx.task.create({
-              data: {
-                spaceId: context.actor.spaceId,
-                botId,
+            // Routed conversations already have their replies and any explicitly delegated work.
+            const routed = await tx.message.findFirst({
+              where: {
                 threadId,
-                userId: context.actor.userId,
-                prompt: HANG_UP_PROMPT,
-                status: "queued",
-              },
-            });
-            const run = await tx.run.create({
-              data: {
-                spaceId: context.actor.spaceId,
-                botId,
-                threadId,
-                taskId: task.id,
-                userId: context.actor.userId,
-                status: "queued",
-                trigger: "call_end",
-                clientNonce: callClientNonce(input.callId),
+                role: "user",
+                authorUserId: context.actor.userId,
+                clientNonce: callNonceStartsWith(routedCallNoncePrefix(input.callId)),
               },
               select: { id: true },
             });
+            let runId: string | undefined;
+            if (!routed) {
+              const task = await tx.task.create({
+                data: {
+                  spaceId: context.actor.spaceId,
+                  botId,
+                  threadId,
+                  userId: context.actor.userId,
+                  prompt: HANG_UP_PROMPT,
+                  status: "queued",
+                },
+              });
+              const run = await tx.run.create({
+                data: {
+                  spaceId: context.actor.spaceId,
+                  botId,
+                  threadId,
+                  taskId: task.id,
+                  userId: context.actor.userId,
+                  status: "queued",
+                  trigger: "call_end",
+                  clientNonce: callClientNonce(input.callId),
+                },
+                select: { id: true },
+              });
+              runId = run.id;
+            }
             const ended = await appendEventInTransaction(tx, {
               spaceId: context.actor.spaceId,
               threadId,
               botId,
               type: "thread.call.ended",
-              runId: run.id,
+              runId,
               payload: {
                 botId,
                 threadId,
@@ -646,7 +695,7 @@ export function threadsRoutes(ctx: RouterContext) {
                 messageId: message.id,
               },
             });
-            return { runId: run.id, eventSeq: ended.seq };
+            return { runId, eventSeq: ended.seq };
           })
           .catch((error) => {
             if (!isUniqueViolation(error)) throw error;
@@ -654,7 +703,7 @@ export function threadsRoutes(ctx: RouterContext) {
           });
         if (!committed) return { ok: true as const };
         await deps.events.notify(threadId, committed.eventSeq);
-        await wakeRun(deps.jobs, committed.runId);
+        if (committed.runId) await wakeRun(deps.jobs, committed.runId);
         return { ok: true as const };
       }),
       answer: authed.threads.answer.handler(async ({ context, input }) => {

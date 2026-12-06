@@ -55,6 +55,24 @@ afterEach(() => {
 });
 
 describe("serializeOpenAiCompatibleVoiceSecret", () => {
+  it("keeps the call model only on its saved server unless explicitly chosen again", () => {
+    const base = { baseUrl: "https://speech.example" };
+    const saved = serializeAsOwner({ ...base, conversationModel: " example/quick-chat " });
+    expect(parseOpenAiCompatibleVoiceSecret(saved).conversationModel).toBe("example/quick-chat");
+    expect(parseOpenAiCompatibleVoiceSecret(serializeAsOwner(base, saved)).conversationModel).toBe(
+      "example/quick-chat",
+    );
+    expect(
+      parseOpenAiCompatibleVoiceSecret(serializeAsOwner({ ...base, conversationModel: "" }, saved))
+        .conversationModel,
+    ).toBeUndefined();
+    expect(
+      parseOpenAiCompatibleVoiceSecret(
+        serializeAsOwner({ baseUrl: "https://different.example" }, saved),
+      ).conversationModel,
+    ).toBeUndefined();
+  });
+
   it("keeps the realtime key for its saved endpoint and removes it when the endpoint is cleared", () => {
     const base = { baseUrl: "https://speech.example", sttBaseUrl: "https://recognition.example" };
     const endpoint = "wss://asr.example/live";

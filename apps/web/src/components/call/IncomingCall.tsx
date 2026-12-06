@@ -1,6 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import type { Bot } from "@rakazo/contracts";
+import type { Bot, VoiceStatus } from "@rakazo/contracts";
 import { nextIncomingCall, respondToIncomingCall } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { BotAvatar, Button, defaultBotAvatarValue } from "@rakazo/ui-web";
@@ -65,13 +65,11 @@ function startRingtone(): () => void {
  */
 export function IncomingCall({
   bots,
-  transcribe,
-  streamingTranscription,
+  voiceStatus,
   onAnswered,
 }: {
   bots: readonly Pick<Bot, "id" | "name" | "color" | "avatarSet" | "incomingCall">[];
-  transcribe?: boolean;
-  streamingTranscription?: boolean;
+  voiceStatus?: Pick<VoiceStatus, "transcribe" | "streamingTranscription" | "conversation"> | null;
   onAnswered: (botId: string) => void;
 }) {
   const { t } = useLingui();
@@ -186,8 +184,9 @@ export function IncomingCall({
         botName: bot.name,
         botColor: bot.color,
         botAvatarSet: bot.avatarSet,
-        transcribe,
-        streamingTranscription,
+        transcribe: voiceStatus ? Boolean(voiceStatus.transcribe) : undefined,
+        streamingTranscription: voiceStatus?.streamingTranscription,
+        conversation: voiceStatus?.conversation,
         spaceId: context.spaceId,
         autoLanguage,
         answered: { callId: call.callId, opening: answered.opening },

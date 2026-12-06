@@ -31,7 +31,7 @@ export function CallLayout() {
       <CallCard onSettings={() => navigate("/app?settings=voice")} />
       <IncomingCall
         bots={calls}
-        transcribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
+        voiceStatus={voiceStatus}
         onAnswered={(botId) => navigate(`/app/${botId}`)}
       />
     </div>

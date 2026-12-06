@@ -75,6 +75,7 @@ export interface OpenAiCompatibleVoiceSecret {
   streamingApiKey?: string;
   ttsModel: string;
   sttModel: string;
+  conversationModel?: string;
   transcriptionVocabulary?: string;
 }
 
@@ -112,6 +113,7 @@ export function serializeOpenAiCompatibleVoiceSecret(
     streamingApiKey?: string;
     ttsModel?: string;
     sttModel?: string;
+    conversationModel?: string;
     transcriptionVocabulary?: string;
   },
   previousPlaintext?: string,
@@ -154,6 +156,11 @@ export function serializeOpenAiCompatibleVoiceSecret(
   }
   const transcriptionVocabulary =
     input.transcriptionVocabulary?.trim() ?? sameStt?.transcriptionVocabulary;
+  const conversationModel = modelIdOrDefault(
+    input.conversationModel ?? same?.conversationModel,
+    "",
+    "Call conversation",
+  );
   const streamingEndpoint = input.streamingEndpoint?.trim() ?? previous?.streamingEndpoint;
   if (!streamingEndpoint && input.streamingApiKey?.trim()) {
     throw new ConnectionSetupError("Enter a realtime transcription URL for this API key.");
@@ -173,6 +180,7 @@ export function serializeOpenAiCompatibleVoiceSecret(
     ...(sttApiKey ? { sttApiKey } : {}),
     ...(streamingEndpoint && streamingApiKey ? { streamingEndpoint, streamingApiKey } : {}),
     ...(transcriptionVocabulary ? { transcriptionVocabulary } : {}),
+    ...(conversationModel ? { conversationModel } : {}),
     ttsModel: modelIdOrDefault(
       input.ttsModel || same?.ttsModel,
       DEFAULT_COMPATIBLE_TTS_MODEL,
@@ -225,6 +233,9 @@ export function parseOpenAiCompatibleVoiceSecret(plaintext: string): OpenAiCompa
         : undefined,
     ttsModel: typeof record.ttsModel === "string" ? record.ttsModel : DEFAULT_COMPATIBLE_TTS_MODEL,
     sttModel: typeof record.sttModel === "string" ? record.sttModel : DEFAULT_COMPATIBLE_STT_MODEL,
+    ...(typeof record.conversationModel === "string" && record.conversationModel
+      ? { conversationModel: record.conversationModel }
+      : {}),
   };
 }
 
@@ -236,6 +247,7 @@ export interface OpenAiCompatibleVoiceServer {
   streamingEndpoint?: string;
   ttsModel: string;
   sttModel: string;
+  conversationModel?: string;
   transcriptionVocabulary?: string;
 }
 
@@ -252,6 +264,7 @@ export function openAiCompatibleVoiceServer(
       ...(secret.streamingEndpoint ? { streamingEndpoint: secret.streamingEndpoint } : {}),
       ttsModel: secret.ttsModel,
       sttModel: secret.sttModel,
+      ...(secret.conversationModel ? { conversationModel: secret.conversationModel } : {}),
       transcriptionVocabulary: secret.transcriptionVocabulary,
     };
   } catch {

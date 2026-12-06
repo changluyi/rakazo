@@ -9,8 +9,6 @@ import type {
   VoiceStatus,
 } from "@rakazo/contracts";
 import {
-  DEFAULT_COMPATIBLE_STT_MODEL,
-  DEFAULT_COMPATIBLE_TTS_MODEL,
   MAX_TRANSCRIPTION_VOCABULARY_LENGTH,
   OPENAI_COMPATIBLE_PROVIDER_ID,
   observeVoiceSettingsRead,
@@ -54,6 +52,7 @@ import { preferencesChanges } from "../../lib/query/space-changes";
 import { useBoundSpaceId, useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
 import { useEventListener } from "../../lib/use-event-listener";
+import { VoiceConnectionModelFields } from "./voice-connection-model-fields";
 import { VoiceModelConnectionActions } from "./voice-model-connection-actions";
 import { VoiceTranscriptionServerFields } from "./voice-transcription-server-fields";
 
@@ -99,8 +98,6 @@ export function VoiceSettingsOverlay({
   const voiceSelectId = useId();
   const speechModelId = useId();
   const baseUrlId = useId();
-  const ttsModelId = useId();
-  const sttModelId = useId();
   const transcriptionVocabularyId = useId();
   const providerSelectId = useId();
   const [catalog, setCatalog] = useState<VoiceCatalogEntry[]>(cached?.catalog ?? []);
@@ -136,6 +133,9 @@ export function VoiceSettingsOverlay({
   const [ttsModel, setTtsModel] = useState(cached?.credential?.ttsModel ?? "");
   const [transcriptionVocabulary, setTranscriptionVocabulary] = useState<string>();
   const [sttModel, setSttModel] = useState(cached?.credential?.sttModel ?? "");
+  const [conversationModel, setConversationModel] = useState(
+    cached?.credential?.conversationModel ?? "",
+  );
   const [sttBaseUrl, setSttBaseUrl] = useState(cached?.credential?.sttEndpoint ?? "");
   const [sttApiKey, setSttApiKey] = useState("");
   const [streamingEndpoint, setStreamingEndpoint] = useState(
@@ -148,6 +148,7 @@ export function VoiceSettingsOverlay({
     baseUrl,
     ttsModel,
     sttModel,
+    conversationModel,
     transcriptionVocabulary,
     sttBaseUrl,
     apiKey,
@@ -160,6 +161,7 @@ export function VoiceSettingsOverlay({
     baseUrl,
     ttsModel,
     sttModel,
+    conversationModel,
     transcriptionVocabulary,
     sttBaseUrl,
     apiKey,
@@ -234,6 +236,7 @@ export function VoiceSettingsOverlay({
     if (!keep("baseUrl")) setBaseUrl(cred?.endpoint ?? "");
     if (!keep("ttsModel")) setTtsModel(cred?.ttsModel ?? "");
     if (!keep("sttModel")) setSttModel(cred?.sttModel ?? "");
+    if (!keep("conversationModel")) setConversationModel(cred?.conversationModel ?? "");
     if (!keep("transcriptionVocabulary")) setTranscriptionVocabulary(undefined);
     if (!keep("sttBaseUrl")) setSttBaseUrl(cred?.sttEndpoint ?? "");
     if (!keep("streamingEndpoint")) setStreamingEndpoint(cred?.streamingEndpoint ?? "");
@@ -411,6 +414,9 @@ export function VoiceSettingsOverlay({
                 baseUrl: baseUrl.trim(),
                 ttsModel: ttsModel.trim() || undefined,
                 sttModel: sttModel.trim() || undefined,
+                ...(edited.current.has("conversationModel")
+                  ? { conversationModel: conversationModel.trim() }
+                  : {}),
                 ...(selected.transcriptionVocabulary &&
                 edited.current.has("transcriptionVocabulary")
                   ? { transcriptionVocabulary }
@@ -718,34 +724,17 @@ export function VoiceSettingsOverlay({
                     )}
                     {selfHosted ? (
                       <>
-                        <Field className="mt-5">
-                          <FieldLabel htmlFor={ttsModelId}>
-                            <Trans>Speech model</Trans>
-                          </FieldLabel>
-                          <Input
-                            id={ttsModelId}
-                            autoComplete="off"
-                            spellCheck={false}
-                            value={ttsModel}
-                            maxLength={200}
-                            onChange={(event) => edit("ttsModel", setTtsModel)(event.target.value)}
-                            placeholder={DEFAULT_COMPATIBLE_TTS_MODEL}
-                          />
-                        </Field>
-                        <Field className="mt-5">
-                          <FieldLabel htmlFor={sttModelId}>
-                            <Trans>Transcription model</Trans>
-                          </FieldLabel>
-                          <Input
-                            id={sttModelId}
-                            autoComplete="off"
-                            spellCheck={false}
-                            value={sttModel}
-                            maxLength={200}
-                            onChange={(event) => edit("sttModel", setSttModel)(event.target.value)}
-                            placeholder={DEFAULT_COMPATIBLE_STT_MODEL}
-                          />
-                        </Field>
+                        <VoiceConnectionModelFields
+                          speech={{ value: ttsModel, onChange: edit("ttsModel", setTtsModel) }}
+                          transcription={{
+                            value: sttModel,
+                            onChange: edit("sttModel", setSttModel),
+                          }}
+                          conversation={{
+                            value: conversationModel,
+                            onChange: edit("conversationModel", setConversationModel),
+                          }}
+                        />
                         {selected.transcriptionVocabulary ? (
                           <Field className="mt-5">
                             <FieldLabel htmlFor={transcriptionVocabularyId}>

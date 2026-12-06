@@ -8,6 +8,7 @@ const CONNECTION_FIELDS = [
   "baseUrl",
   "ttsModel",
   "sttModel",
+  "conversationModel",
   "sttBaseUrl",
   "streamingEndpoint",
   "transcriptionVocabulary",
@@ -15,9 +16,12 @@ const CONNECTION_FIELDS = [
 
 export type VoiceDraftField = "voiceId" | (typeof CONNECTION_FIELDS)[number];
 type VoiceConnectionDraft = Record<
-  (typeof CONNECTION_FIELDS)[number] | "apiKey" | "sttApiKey" | "streamingApiKey",
+  | Exclude<(typeof CONNECTION_FIELDS)[number], "conversationModel">
+  | "apiKey"
+  | "sttApiKey"
+  | "streamingApiKey",
   string | undefined
->;
+> & { conversationModel?: string };
 
 export function remainingVoiceDraftEdits(
   edited: ReadonlySet<VoiceDraftField>,
@@ -30,7 +34,12 @@ export function remainingVoiceDraftEdits(
   }
   // Keep new keys and vocabulary with the endpoints they were entered for.
   const vocabularyChanged = current.transcriptionVocabulary !== sent.transcriptionVocabulary;
-  if (vocabularyChanged || current.apiKey !== sent.apiKey) remaining.add("baseUrl");
+  if (
+    vocabularyChanged ||
+    current.apiKey !== sent.apiKey ||
+    current.conversationModel !== sent.conversationModel
+  )
+    remaining.add("baseUrl");
   if (vocabularyChanged || current.sttApiKey !== sent.sttApiKey) remaining.add("sttBaseUrl");
   if (current.streamingApiKey !== sent.streamingApiKey) remaining.add("streamingEndpoint");
   return remaining;

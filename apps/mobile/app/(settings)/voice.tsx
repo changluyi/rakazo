@@ -8,8 +8,6 @@ import type {
   VoiceStatus,
 } from "@rakazo/contracts";
 import {
-  DEFAULT_COMPATIBLE_STT_MODEL,
-  DEFAULT_COMPATIBLE_TTS_MODEL,
   MAX_TRANSCRIPTION_VOCABULARY_LENGTH,
   OPENAI_COMPATIBLE_PROVIDER_ID,
   remainingVoiceDraftEdits,
@@ -51,6 +49,7 @@ import type { SettingsTarget } from "../../lib/query/settings-target";
 import { settingsRpc, settingsTarget } from "../../lib/query/settings-target";
 import { loadDeviceVoiceEnabled, saveDeviceVoiceEnabled } from "../../lib/voice/device-voice";
 import { speakText } from "../../lib/voice/voice";
+import { VoiceConnectionModelFields } from "../../lib/voice/voice-connection-model-fields";
 import { createVoiceStyles } from "../../lib/voice/voice-settings-styles";
 import { VoiceTranscriptionServerFields } from "../../lib/voice/voice-transcription-server-fields";
 
@@ -124,6 +123,9 @@ export default function VoiceSettings() {
   const [ttsModel, setTtsModel] = useState(cached?.credential?.ttsModel ?? "");
   const [transcriptionVocabulary, setTranscriptionVocabulary] = useState<string>();
   const [sttModel, setSttModel] = useState(cached?.credential?.sttModel ?? "");
+  const [conversationModel, setConversationModel] = useState(
+    cached?.credential?.conversationModel ?? "",
+  );
   const [sttBaseUrl, setSttBaseUrl] = useState(cached?.credential?.sttEndpoint ?? "");
   const [sttApiKey, setSttApiKey] = useState("");
   const [streamingEndpoint, setStreamingEndpoint] = useState(
@@ -138,6 +140,7 @@ export default function VoiceSettings() {
     baseUrl,
     ttsModel,
     sttModel,
+    conversationModel,
     transcriptionVocabulary,
     sttBaseUrl,
     apiKey,
@@ -150,6 +153,7 @@ export default function VoiceSettings() {
     baseUrl,
     ttsModel,
     sttModel,
+    conversationModel,
     transcriptionVocabulary,
     sttBaseUrl,
     apiKey,
@@ -217,6 +221,7 @@ export default function VoiceSettings() {
         ["baseUrl", setBaseUrl, cred?.endpoint],
         ["ttsModel", setTtsModel, cred?.ttsModel],
         ["sttModel", setSttModel, cred?.sttModel],
+        ["conversationModel", setConversationModel, cred?.conversationModel],
         ["sttBaseUrl", setSttBaseUrl, cred?.sttEndpoint],
         ["streamingEndpoint", setStreamingEndpoint, cred?.streamingEndpoint],
       ];
@@ -471,6 +476,9 @@ export default function VoiceSettings() {
               baseUrl: baseUrl.trim(),
               ttsModel: ttsModel.trim() || undefined,
               sttModel: sttModel.trim() || undefined,
+              ...(edited.current.has("conversationModel")
+                ? { conversationModel: conversationModel.trim() }
+                : {}),
               ...(selected.transcriptionVocabulary && edited.current.has("transcriptionVocabulary")
                 ? { transcriptionVocabulary }
                 : {}),
@@ -491,6 +499,7 @@ export default function VoiceSettings() {
         ready: Boolean(connected.voiceId),
         transcribe: Boolean(selected.transcribe),
         streamingTranscription: Boolean(connected.streamingEndpoint),
+        conversation: Boolean(connected.conversationModel),
         provider: connected.provider,
         voiceId: connected.voiceId ?? "",
       };
@@ -757,27 +766,14 @@ export default function VoiceSettings() {
             ) : null}
             {managesConnection && selfHosted ? (
               <>
-                <Text style={styles.fieldLabel}>{t`Speech model`}</Text>
-                <TextInput
-                  accessibilityLabel={t`Speech model`}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  value={ttsModel}
-                  onChangeText={edit("ttsModel", setTtsModel)}
-                  placeholder={DEFAULT_COMPATIBLE_TTS_MODEL}
-                  placeholderTextColor={native.tertiaryLabel}
-                  style={styles.input}
-                />
-                <Text style={styles.fieldLabel}>{t`Transcription model`}</Text>
-                <TextInput
-                  accessibilityLabel={t`Transcription model`}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  value={sttModel}
-                  onChangeText={edit("sttModel", setSttModel)}
-                  placeholder={DEFAULT_COMPATIBLE_STT_MODEL}
-                  placeholderTextColor={native.tertiaryLabel}
-                  style={styles.input}
+                <VoiceConnectionModelFields
+                  styles={styles}
+                  speech={{ value: ttsModel, onChange: edit("ttsModel", setTtsModel) }}
+                  transcription={{ value: sttModel, onChange: edit("sttModel", setSttModel) }}
+                  conversation={{
+                    value: conversationModel,
+                    onChange: edit("conversationModel", setConversationModel),
+                  }}
                 />
                 {selected.transcriptionVocabulary ? (
                   <>
